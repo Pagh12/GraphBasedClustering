@@ -1,20 +1,14 @@
-# Dataset
-Data/Raw/
-results/
+# Dataset files
+Data/Raw/*
+!Data/Raw/.gitkeep
 
 # Python
 __pycache__/
 *.pyc
 .venv/
-venv/
-.pytest_cache/
 
-# Environment
-.env
+# Generated results
+results/
 
 # IDE
 .vscode/
-.idea/
-
-# Jupyter
-.ipynb_checkpoints/
