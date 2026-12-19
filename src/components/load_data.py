@@ -2,9 +2,25 @@ from pathlib import Path
 
 import h5py
 import numpy as np
-
+from sklearn.decomposition import PCA
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "Data" / "Raw"
+
+
+
+
+def reduce_dimensions(X, n_features=784):
+
+    if n_features == X.shape[1]:
+        return X
+
+    pca = PCA(
+        n_components=n_features,
+        random_state=42
+    )
+
+    return pca.fit_transform(X)
+
 
 
 def load_dataset(n_samples):
