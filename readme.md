@@ -21,14 +21,33 @@ The project uses MNIST8M, a dataset containing 8,100,000 grayscale handwritten d
 - HDF5 shape: `(784, 8100000)`.
 - Pixel values: normalized from 0–255 to 0–1 as 32-bit floating-point numbers when loaded.
 
-Download the HDF5 data and matching labels from the [MNIST8M dataset repository](https://huggingface.co/datasets/MarveenLee/MNIST8M). Place the files in the following location:
+### Download the dataset
 
-```text
-Data/Raw/MNIST8M_data.h5
-Data/Raw/labels.txt
+The dataset is available on Hugging Face: [MNIST8M dataset documentation](https://huggingface.co/datasets/MarveenLee/MNIST8M/blob/main/README.md).
+
+Download both required files:
+
+- [MNIST8M_data.h5](https://huggingface.co/datasets/MarveenLee/MNIST8M/resolve/main/MNIST8M_data.h5) (6.35 GB) — handwritten digit images.
+- [labels.txt](https://huggingface.co/datasets/MarveenLee/MNIST8M/resolve/main/labels.txt) (24.3 MB) — corresponding digit labels.
+
+Place the files in `Data/Raw/` at the project root. Alternatively, download them directly from a terminal (Linux or WSL):
+
+```bash
+mkdir -p Data/Raw
+curl -fL -o Data/Raw/MNIST8M_data.h5 https://huggingface.co/datasets/MarveenLee/MNIST8M/resolve/main/MNIST8M_data.h5
+curl -fL -o Data/Raw/labels.txt https://huggingface.co/datasets/MarveenLee/MNIST8M/resolve/main/labels.txt
 ```
 
-The HDF5 file occupies approximately 6 GiB and is not included in the Git repository. The current loader reads the first requested number of images and their corresponding labels rather than loading the entire dataset into memory.
+The expected file structure is:
+
+```text
+Data/
+└── Raw/
+    ├── MNIST8M_data.h5
+    └── labels.txt
+```
+
+Use `labels.txt`, not `labels.mat`, as the Python loader expects a text file. Neither dataset file is included in Git. The loader reads only the requested number of images and their corresponding labels rather than loading the full dataset into memory.
 
 ## Project structure
 
