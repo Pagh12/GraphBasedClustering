@@ -1,12 +1,63 @@
-
 from src.pipeline import run_pipeline
 from src.plot import save_results
 
 
+def run_experiment(
+    experiment,
+    n_samples,
+    n_features,
+    graph_config,
+    weighted,
+    algorithms,
+    seeds,
+    all_results
+):
+
+    for seed in seeds:
+
+        print(
+            f"\n--- {experiment} | "
+            f"{n_samples} samples | "
+            f"{n_features} features | "
+            f"{graph_config['graph_method']} | "
+            f"weighted={weighted} | "
+            f"seed={seed} ---"
+        )
+
+        results = run_pipeline(
+            n_samples=n_samples,
+            n_features=n_features,
+            n_clusters=10,
+            weighted=weighted,
+            seed=seed,
+            algorithms=algorithms,
+            **graph_config
+        )
+
+        for result in results:
+
+            result["experiment"] = experiment
+
+            print(f"\n{result['algorithm']}")
+
+            for name, value in result.items():
+                print(f"{name}: {value}")
+
+        all_results.extend(results)
+
+        # Save progress after each completed pipeline
+        save_results(all_results)
+
+
 def main():
 
-    sample_sizes = [1000]
     all_results = []
+
+    seeds = [42, 43, 44]
+
+    sample_sizes = [1000, 5000, 10000, 25000]
+
+    feature_sizes = [50, 200, 400, 784]
 
     graph_configs = [
         {
@@ -33,36 +84,83 @@ def main():
         "mst"
     ]
 
-    for n_samples in sample_sizes:
+    knn_config = graph_configs[0]
 
-        for graph_config in graph_configs:
+    # Enable or disable individual experiments
+    run_sample_scalability = True
+    run_dimension_scalability = True
+    run_weight_comparison = True
 
-            results = run_pipeline(
-                n_samples=n_samples,
-                n_clusters=10,
-                weighted=True,
-                seed=42,
-                algorithms=algorithms,
-                **graph_config
-            )
+    # -------------------- Experiment 1 --------------------
+    # Sample size scalability
+    # Fixed dimensionality, varying number of samples
 
-            # Collect results from the current pipeline
-            all_results.extend(results)
+    if run_sample_scalability:
 
-            for result in results:
+        for n_samples in sample_sizes:
 
-                print(
-                    f"\n--- {result['graph_method']} + "
-                    f"{result['algorithm']} ---"
+            for graph_config in graph_configs:
+
+                run_experiment(
+                    experiment="sample_scalability",
+                    n_samples=n_samples,
+                    n_features=784,
+                    graph_config=graph_config,
+                    weighted=True,
+                    algorithms=algorithms,
+                    seeds=seeds,
+                    all_results=all_results
                 )
 
-                for name, value in result.items():
-                    print(f"{name}: {value}")
+    # -------------------- Experiment 2 --------------------
+    # Dimensionality scalability
+    # Fixed number of samples, varying dimensionality
 
-    # Save all results after completing every experiment
+    if run_dimension_scalability:
+
+        for n_features in feature_sizes:
+
+            run_experiment(
+                experiment="dimension_scalability",
+                n_samples=5000,
+                n_features=n_features,
+                graph_config=knn_config,
+                weighted=True,
+                algorithms=algorithms,
+                seeds=seeds,
+                all_results=all_results
+            )
+
+    # -------------------- Experiment 3 --------------------
+    # Weighted vs. unweighted graphs
+
+    if run_weight_comparison:
+
+        weight_algorithms = [
+            "spectral",
+            "louvain",
+            "label_propagation"
+        ]
+
+        for weighted in [False, True]:
+
+            run_experiment(
+                experiment="weight_comparison",
+                n_samples=5000,
+                n_features=784,
+                graph_config=knn_config,
+                weighted=weighted,
+                algorithms=weight_algorithms,
+                seeds=seeds,
+                all_results=all_results
+            )
+
+    # -------------------- Save results --------------------
+
     output_path = save_results(all_results)
 
-    print(f"\nResults saved to: {output_path}")
+    print(f"\nTotal results: {len(all_results)}")
+    print(f"Results saved to: {output_path}")
 
 
 if __name__ == "__main__":
