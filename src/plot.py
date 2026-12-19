@@ -1,14 +1,15 @@
 import csv
+import re
+
 from collections import defaultdict
 from pathlib import Path
-from statistics import mean
+from statistics import mean, stdev
 
 import matplotlib
 
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
-import numpy as np
 
 
 RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
@@ -54,7 +55,290 @@ def graph_label(row):
     return f"kNN (k={row['k']})"
 
 
-# -------------------- Generate plots --------------------
+# -------------------- Experiment settings --------------------
+
+def experiment_settings(experiment):
+
+    if experiment == "sample_scalability":
+        return "samples", "Number of samples"
+
+    if experiment == "dimension_scalability":
+        return "dimensions", "Number of features"
+
+    if experiment == "weight_comparison":
+        return "weighted", "Graph weighting"
+
+    raise ValueError(f"Unknown experiment: {experiment}")
+
+
+def x_value(row, x_key):
+
+    if x_key == "weighted":
+        return int(row[x_key].lower() == "true")
+
+    return int(row[x_key])
+
+
+def configure_axis(ax, x_key, x_label):
+
+    ax.set_xlabel(x_label)
+    ax.grid(alpha=0.25)
+
+    if x_key == "weighted":
+
+        ax.set_xticks([0, 1])
+
+        ax.set_xticklabels([
+            "Unweighted",
+            "Weighted"
+        ])
+
+
+# -------------------- Calculate statistics --------------------
+
+def calculate_statistics(
+    rows,
+    metric,
+    x_key,
+    graph_only=False
+):
+
+    grouped = defaultdict(list)
+
+    for row in rows:
+
+        if row.get(metric) in (None, ""):
+            continue
+
+        grouped[x_value(row, x_key)].append(row)
+
+    x_values = []
+    averages = []
+    deviations = []
+
+    for x, group in sorted(grouped.items()):
+
+        # Graph measurements are shared by all algorithms.
+        # Count each seed only once.
+        if graph_only:
+
+            unique = {}
+
+            for row in group:
+
+                unique[row["seed"]] = row
+
+            group = list(unique.values())
+
+        values = [
+            float(row[metric])
+            for row in group
+        ]
+
+        x_values.append(x)
+
+        averages.append(mean(values))
+
+        deviations.append(
+            stdev(values) if len(values) > 1 else 0
+        )
+
+    return x_values, averages, deviations
+
+
+# -------------------- Plot a series --------------------
+
+def plot_series(
+    ax,
+    rows,
+    metric,
+    x_key,
+    label,
+    graph_only=False
+):
+
+    x, averages, deviations = calculate_statistics(
+        rows,
+        metric,
+        x_key,
+        graph_only
+    )
+
+    if not x:
+        return
+
+    ax.errorbar(
+        x,
+        averages,
+        yerr=deviations,
+        marker="o",
+        capsize=3,
+        label=label
+    )
+
+
+# -------------------- Clustering performance --------------------
+
+def plot_clustering_results(
+    rows,
+    experiment,
+    x_key,
+    x_label
+):
+
+    output_paths = []
+
+    graph_groups = defaultdict(list)
+
+    for row in rows:
+
+        graph_groups[graph_label(row)].append(row)
+
+    metrics = [
+        ("ari", "Adjusted Rand Index"),
+        ("nmi", "Normalized Mutual Information"),
+        ("clustering_time", "Clustering Runtime (s)"),
+        (
+            "clustering_peak_memory_mib",
+            "Clustering Peak Memory (MiB)"
+        )
+    ]
+
+    for graph, graph_rows in graph_groups.items():
+
+        fig, axes = plt.subplots(
+            2, 2,
+            figsize=(13, 9),
+            constrained_layout=True
+        )
+
+        fig.suptitle(
+            f"{experiment.replace('_', ' ').title()} | {graph}",
+            fontsize=16
+        )
+
+        algorithms = list(dict.fromkeys(
+            row["algorithm"]
+            for row in graph_rows
+        ))
+
+        for ax, (metric, title) in zip(
+            axes.flat, metrics
+        ):
+
+            for algorithm in algorithms:
+
+                algorithm_rows = [
+                    row for row in graph_rows
+                    if row["algorithm"] == algorithm
+                ]
+
+                plot_series(
+                    ax,
+                    algorithm_rows,
+                    metric,
+                    x_key,
+                    algorithm
+                )
+
+            ax.set_title(title)
+
+            configure_axis(ax, x_key, x_label)
+
+            ax.legend()
+
+        safe_graph = re.sub(
+            r"[^a-zA-Z0-9]+",
+            "_",
+            graph
+        ).strip("_").lower()
+
+        output_path = RESULTS_DIR / (
+            f"{experiment}_{safe_graph}_clustering.png"
+        )
+
+        fig.savefig(output_path, dpi=200)
+
+        plt.close(fig)
+
+        output_paths.append(output_path)
+
+    return output_paths
+
+
+# -------------------- Graph construction performance --------------------
+
+def plot_graph_results(
+    rows,
+    experiment,
+    x_key,
+    x_label
+):
+
+    fig, axes = plt.subplots(
+        2, 2,
+        figsize=(13, 9),
+        constrained_layout=True
+    )
+
+    fig.suptitle(
+        f"{experiment.replace('_', ' ').title()} | Graph Construction",
+        fontsize=16
+    )
+
+    metrics = [
+        ("graph_time", "Graph Construction Runtime (s)"),
+        (
+            "graph_peak_memory_mib",
+            "Graph Construction Peak Memory (MiB)"
+        ),
+        ("average_degree", "Average Graph Degree"),
+        ("pca_time", "PCA Preprocessing Runtime (s)")
+    ]
+
+    graphs = list(dict.fromkeys(
+        graph_label(row)
+        for row in rows
+    ))
+
+    for ax, (metric, title) in zip(
+        axes.flat, metrics
+    ):
+
+        for graph in graphs:
+
+            graph_rows = [
+                row for row in rows
+                if graph_label(row) == graph
+            ]
+
+            plot_series(
+                ax,
+                graph_rows,
+                metric,
+                x_key,
+                graph,
+                graph_only=True
+            )
+
+        ax.set_title(title)
+
+        configure_axis(ax, x_key, x_label)
+
+        ax.legend()
+
+    output_path = RESULTS_DIR / (
+        f"{experiment}_graph_construction.png"
+    )
+
+    fig.savefig(output_path, dpi=200)
+
+    plt.close(fig)
+
+    return output_path
+
+
+# -------------------- Generate all plots --------------------
 
 def plot_results(csv_path=None):
 
@@ -65,131 +349,50 @@ def plot_results(csv_path=None):
     )
 
     with csv_path.open(newline="") as file:
+
         rows = list(csv.DictReader(file))
 
     if not rows:
+
         raise ValueError("The CSV contains no results")
+
+    if "experiment" not in rows[0]:
+
+        raise ValueError(
+            "Run the updated main.py before generating plots"
+        )
 
     experiments = defaultdict(list)
 
     for row in rows:
 
-        key = (
-            row["samples"],
-            row["dimensions"],
-            row["weighted"]
-        )
-
-        experiments[key].append(row)
-
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+        experiments[row["experiment"]].append(row)
 
     output_paths = []
 
-    for (samples, dimensions, weighted), group in experiments.items():
+    for experiment, group in experiments.items():
 
-        algorithms = list(dict.fromkeys(
-            row["algorithm"] for row in group
-        ))
-
-        graphs = list(dict.fromkeys(
-            graph_label(row) for row in group
-        ))
-
-        x = np.arange(len(algorithms))
-        width = 0.8 / len(graphs)
-
-        fig, axes = plt.subplots(
-            2, 2,
-            figsize=(14, 9),
-            constrained_layout=True
+        x_key, x_label = experiment_settings(
+            experiment
         )
 
-        weight_label = (
-            "weighted"
-            if weighted.lower() == "true"
-            else "unweighted"
+        clustering_paths = plot_clustering_results(
+            group,
+            experiment,
+            x_key,
+            x_label
         )
 
-        fig.suptitle(
-            f"{int(samples):,} samples | "
-            f"{dimensions} dimensions | "
-            f"{weight_label.capitalize()}",
-            fontsize=16
+        output_paths.extend(clustering_paths)
+
+        graph_path = plot_graph_results(
+            group,
+            experiment,
+            x_key,
+            x_label
         )
 
-        # ARI, NMI and clustering runtime
-        metrics = [
-            (axes[0, 0], "ari", "Adjusted Rand Index"),
-            (axes[0, 1], "nmi", "Normalized Mutual Information"),
-            (axes[1, 0], "clustering_time", "Clustering Time (s)")
-        ]
-
-        for ax, metric, title in metrics:
-
-            for i, graph in enumerate(graphs):
-
-                values = []
-
-                for algorithm in algorithms:
-
-                    measurements = [
-                        float(row[metric])
-                        for row in group
-                        if graph_label(row) == graph
-                        and row["algorithm"] == algorithm
-                    ]
-
-                    values.append(
-                        mean(measurements)
-                        if measurements
-                        else np.nan
-                    )
-
-                offset = (i - (len(graphs) - 1) / 2) * width
-
-                ax.bar(
-                    x + offset,
-                    values,
-                    width,
-                    label=graph
-                )
-
-            ax.set_title(title)
-            ax.set_xticks(x)
-            ax.set_xticklabels(algorithms, rotation=15)
-            ax.legend()
-            ax.set_axisbelow(True)
-            ax.grid(axis="y", alpha=0.25)
-
-        # Graph construction runtime
-        ax = axes[1, 1]
-
-        graph_times = [
-            mean(
-                float(row["graph_time"])
-                for row in group
-                if graph_label(row) == graph
-            )
-            for graph in graphs
-        ]
-
-        ax.bar(graphs, graph_times)
-
-        ax.set_title("Graph Construction Time (s)")
-        ax.tick_params(axis="x", labelrotation=15)
-        ax.set_axisbelow(True)
-        ax.grid(axis="y", alpha=0.25)
-
-        # Save figure
-        output_path = RESULTS_DIR / (
-            f"benchmark_{samples}_{dimensions}_{weight_label}.png"
-        )
-
-        fig.savefig(output_path, dpi=200)
-        plt.close(fig)
-
-        output_paths.append(output_path)
+        output_paths.append(graph_path)
 
     return output_paths
 
@@ -199,4 +402,5 @@ def plot_results(csv_path=None):
 if __name__ == "__main__":
 
     for plot_path in plot_results():
+
         print(f"Plot saved to: {plot_path}")
