@@ -1,5 +1,6 @@
 # Dataset
 Data/Raw/
+results/
 
 # Python
 __pycache__/

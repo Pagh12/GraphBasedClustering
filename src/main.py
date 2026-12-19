@@ -1,9 +1,12 @@
+
 from src.pipeline import run_pipeline
+from src.plot import save_results
 
 
 def main():
 
     sample_sizes = [1000]
+    all_results = []
 
     graph_configs = [
         {
@@ -43,6 +46,9 @@ def main():
                 **graph_config
             )
 
+            # Collect results from the current pipeline
+            all_results.extend(results)
+
             for result in results:
 
                 print(
@@ -52,6 +58,11 @@ def main():
 
                 for name, value in result.items():
                     print(f"{name}: {value}")
+
+    # Save all results after completing every experiment
+    output_path = save_results(all_results)
+
+    print(f"\nResults saved to: {output_path}")
 
 
 if __name__ == "__main__":
