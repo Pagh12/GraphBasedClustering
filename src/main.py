@@ -20,6 +20,7 @@ def run_experiment(
             f"{n_samples} samples | "
             f"{n_features} features | "
             f"{graph_config['graph_method']} | "
+            f"search={graph_config.get('search', 'exact')} | "
             f"weighted={weighted} | "
             f"seed={seed} ---"
         )
@@ -59,22 +60,21 @@ def main():
 
     feature_sizes = [50, 200, 400, 784]
 
+    # Two graph rules, each with exact and approximate neighbor search.
+    lsh_options = {
+        "bucket_width": 5.0,
+        "n_hashes": 3,
+        "n_tables": 12,
+        "lsh_seed": 42
+    }
+
+    knn_config = {"graph_method": "knn", "k": 20, "radius": None}
+    rnn_config = {"graph_method": "rnn", "k": None, "radius": 7.0}
     graph_configs = [
-        {
-            "graph_method": "knn",
-            "k": 20,
-            "radius": None
-        },
-        {
-            "graph_method": "mutual_knn",
-            "k": 50,
-            "radius": None
-        },
-        {
-            "graph_method": "rnn",
-            "k": None,
-            "radius": 7.0
-        }
+        {**config, "search": search,
+         **(lsh_options if search == "lsh" else {})}
+        for config in (knn_config, rnn_config)
+        for search in ("exact", "lsh")
     ]
 
     algorithms = [
@@ -84,7 +84,7 @@ def main():
         "mst"
     ]
 
-    knn_config = graph_configs[0]
+    knn_config = graph_configs[0]  # Exact baseline for dimension and weight experiments.
 
     # Enable or disable individual experiments
     run_sample_scalability = True
