@@ -40,23 +40,20 @@ def save_results(results, filename="benchmark.csv"):
     return path
 
 
-# -------------------- Graph labels --------------------
+# -------------------- Labels and settings --------------------
 
 def graph_label(row):
 
-    method = row["graph_method"]
-    search = row.get("search") or "exact"
+    if row["graph_method"] == "rnn":
+        return f"rNN (r={row['radius']})"
 
-    if method == "rnn":
-        return f"rNN (r={row['radius']}, {search})"
-
-    if method == "mutual_knn":  # Support CSVs from older benchmarks.
-        return f"Mutual kNN (k={row['k']}, {search})"
-
-    return f"kNN (k={row['k']}, {search})"
+    return f"kNN (k={row['k']})"
 
 
-# -------------------- Experiment settings --------------------
+def search_label(row):
+
+    return (row.get("search") or "exact").lower()
+
 
 def experiment_settings(experiment):
 
@@ -95,7 +92,7 @@ def configure_axis(ax, x_key, x_label):
         ])
 
 
-# -------------------- Calculate statistics --------------------
+# -------------------- Statistics --------------------
 
 def calculate_statistics(
     rows,
@@ -119,14 +116,13 @@ def calculate_statistics(
 
     for x, group in sorted(grouped.items()):
 
-        # Graph measurements are shared by all algorithms.
-        # Count each seed only once.
+        # Graph measurements are shared by all clustering
+        # algorithms, so count each seed only once.
         if graph_only:
 
             unique = {}
 
             for row in group:
-
                 unique[row["seed"]] = row
 
             group = list(unique.values())
@@ -137,7 +133,6 @@ def calculate_statistics(
         ]
 
         x_values.append(x)
-
         averages.append(mean(values))
 
         deviations.append(
@@ -155,7 +150,9 @@ def plot_series(
     metric,
     x_key,
     label,
-    graph_only=False
+    graph_only=False,
+    color=None,
+    linestyle="-"
 ):
 
     x, averages, deviations = calculate_statistics(
@@ -174,11 +171,28 @@ def plot_series(
         yerr=deviations,
         marker="o",
         capsize=3,
-        label=label
+        label=label,
+        color=color,
+        linestyle=linestyle
     )
 
 
-# -------------------- Clustering performance --------------------
+# -------------------- Save a figure --------------------
+
+def save_figure(fig, filename):
+
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    path = RESULTS_DIR / filename
+
+    fig.savefig(path, dpi=200)
+
+    plt.close(fig)
+
+    return path
+
+
+# -------------------- Clustering comparisons --------------------
 
 def plot_clustering_results(
     rows,
@@ -191,6 +205,8 @@ def plot_clustering_results(
 
     graph_groups = defaultdict(list)
 
+    # Group by graph construction method,
+    # NOT by exact or LSH search.
     for row in rows:
 
         graph_groups[graph_label(row)].append(row)
@@ -205,10 +221,16 @@ def plot_clustering_results(
         )
     ]
 
+    colors = {
+        "spectral": "tab:blue",
+        "louvain": "tab:green"
+    }
+
     for graph, graph_rows in graph_groups.items():
 
         fig, axes = plt.subplots(
-            2, 2,
+            2,
+            2,
             figsize=(13, 9),
             constrained_layout=True
         )
@@ -218,28 +240,31 @@ def plot_clustering_results(
             fontsize=16
         )
 
-        algorithms = list(dict.fromkeys(
-            row["algorithm"]
+        combinations = sorted({
+            (row["algorithm"], search_label(row))
             for row in graph_rows
-        ))
+        })
 
         for ax, (metric, title) in zip(
             axes.flat, metrics
         ):
 
-            for algorithm in algorithms:
+            for algorithm, search in combinations:
 
-                algorithm_rows = [
+                selected = [
                     row for row in graph_rows
                     if row["algorithm"] == algorithm
+                    and search_label(row) == search
                 ]
 
                 plot_series(
                     ax,
-                    algorithm_rows,
+                    selected,
                     metric,
                     x_key,
-                    algorithm
+                    f"{algorithm.title()} - {search.upper()}",
+                    color=colors.get(algorithm),
+                    linestyle="--" if search == "lsh" else "-"
                 )
 
             ax.set_title(title)
@@ -254,20 +279,17 @@ def plot_clustering_results(
             graph
         ).strip("_").lower()
 
-        output_path = RESULTS_DIR / (
+        path = save_figure(
+            fig,
             f"{experiment}_{safe_graph}_clustering.png"
         )
 
-        fig.savefig(output_path, dpi=200)
-
-        plt.close(fig)
-
-        output_paths.append(output_path)
+        output_paths.append(path)
 
     return output_paths
 
 
-# -------------------- Graph construction performance --------------------
+# -------------------- Graph construction comparisons --------------------
 
 def plot_graph_results(
     rows,
@@ -277,7 +299,8 @@ def plot_graph_results(
 ):
 
     fig, axes = plt.subplots(
-        2, 2,
+        2,
+        2,
         figsize=(13, 9),
         constrained_layout=True
     )
@@ -289,21 +312,164 @@ def plot_graph_results(
 
     metrics = [
         ("graph_time", "Graph Construction Runtime (s)"),
-        (
-            "graph_peak_memory_mib",
-            "Graph Construction Peak Memory (MiB)"
-        ),
+        ("graph_peak_memory_mib", "Graph Peak Memory (MiB)"),
         ("average_degree", "Average Graph Degree"),
         ("pca_time", "PCA Preprocessing Runtime (s)")
     ]
 
-    graphs = list(dict.fromkeys(
-        graph_label(row)
+    combinations = sorted({
+        (graph_label(row), search_label(row))
         for row in rows
-    ))
+    })
+
+    colors = {
+        "knn": "tab:blue",
+        "rnn": "tab:orange"
+    }
 
     for ax, (metric, title) in zip(
         axes.flat, metrics
+    ):
+
+        for graph, search in combinations:
+
+            selected = [
+                row for row in rows
+                if graph_label(row) == graph
+                and search_label(row) == search
+            ]
+
+            plot_series(
+                ax,
+                selected,
+                metric,
+                x_key,
+                f"{graph} - {search.upper()}",
+                graph_only=True,
+                color=colors.get(selected[0]["graph_method"]),
+                linestyle="--" if search == "lsh" else "-"
+            )
+
+        ax.set_title(title)
+
+        configure_axis(ax, x_key, x_label)
+
+        ax.legend()
+
+    return save_figure(
+        fig,
+        f"{experiment}_graph_construction.png"
+    )
+
+
+# -------------------- Pair exact and LSH results --------------------
+
+def compare_search_methods(
+    rows,
+    metric,
+    x_key,
+    comparison
+):
+
+    pairs = defaultdict(dict)
+
+    for row in rows:
+
+        if row.get(metric) in (None, ""):
+            continue
+
+        key = (
+            x_value(row, x_key),
+            row["seed"]
+        )
+
+        pairs[key][search_label(row)] = float(row[metric])
+
+    grouped = defaultdict(list)
+
+    for (x, seed), values in pairs.items():
+
+        if "exact" not in values or "lsh" not in values:
+            continue
+
+        exact = values["exact"]
+        lsh = values["lsh"]
+
+        if comparison == "speedup":
+
+            if lsh <= 0:
+                continue
+
+            value = exact / lsh
+
+        elif comparison == "difference":
+
+            value = lsh - exact
+
+        else:
+
+            raise ValueError("Unknown comparison")
+
+        grouped[x].append(value)
+
+    x_values = []
+    averages = []
+    deviations = []
+
+    for x, values in sorted(grouped.items()):
+
+        x_values.append(x)
+        averages.append(mean(values))
+
+        deviations.append(
+            stdev(values) if len(values) > 1 else 0
+        )
+
+    return x_values, averages, deviations
+
+
+# -------------------- LSH speedup and quality difference --------------------
+
+def plot_lsh_comparison(
+    rows,
+    experiment,
+    x_key,
+    x_label
+):
+
+    graphs = sorted({
+        graph_label(row)
+        for row in rows
+    })
+
+    fig, axes = plt.subplots(
+        2,
+        2,
+        figsize=(13, 9),
+        constrained_layout=True
+    )
+
+    fig.suptitle(
+        f"{experiment.replace('_', ' ').title()} | LSH vs Exact",
+        fontsize=16
+    )
+
+    metrics = [
+        ("graph_time", "Graph Construction Speedup", "speedup"),
+        (
+            "graph_peak_memory_mib",
+            "Peak Memory Difference (MiB)",
+            "difference"
+        ),
+        ("ari", "ARI Difference", "difference"),
+        ("nmi", "NMI Difference", "difference")
+    ]
+
+    has_data = False
+
+    for ax, (metric, title, comparison) in zip(
+        axes.flat,
+        metrics
     ):
 
         for graph in graphs:
@@ -313,30 +479,92 @@ def plot_graph_results(
                 if graph_label(row) == graph
             ]
 
-            plot_series(
-                ax,
-                graph_rows,
-                metric,
-                x_key,
-                graph,
-                graph_only=True
-            )
+            # ARI and NMI must be compared separately
+            # for each clustering algorithm.
+            if metric in ("ari", "nmi"):
+
+                algorithms = sorted({
+                    row["algorithm"]
+                    for row in graph_rows
+                })
+
+            else:
+
+                algorithms = [None]
+
+            for algorithm in algorithms:
+
+                selected = [
+                    row for row in graph_rows
+                    if algorithm is None
+                    or row["algorithm"] == algorithm
+                ]
+
+                x, averages, deviations = compare_search_methods(
+                    selected,
+                    metric,
+                    x_key,
+                    comparison
+                )
+
+                if not x:
+                    continue
+
+                has_data = True
+
+                label = graph
+
+                if algorithm is not None:
+
+                    label += f" - {algorithm.title()}"
+
+                ax.errorbar(
+                    x,
+                    averages,
+                    yerr=deviations,
+                    marker="o",
+                    capsize=3,
+                    label=label
+                )
+
+        # Reference line:
+        # Speedup = 1 means equal runtime.
+        # Difference = 0 means no difference.
+
+        reference = 1 if comparison == "speedup" else 0
+
+        ax.axhline(
+            reference,
+            color="black",
+            linestyle=":",
+            alpha=0.6
+        )
 
         ax.set_title(title)
 
         configure_axis(ax, x_key, x_label)
 
-        ax.legend()
+        if comparison == "speedup":
+            ax.set_ylabel("Exact / LSH")
+        else:
+            ax.set_ylabel("LSH - Exact")
 
-    output_path = RESULTS_DIR / (
-        f"{experiment}_graph_construction.png"
+        handles, labels = ax.get_legend_handles_labels()
+
+        if handles:
+            ax.legend()
+
+    # Skip experiments without matching exact and LSH results.
+    if not has_data:
+
+        plt.close(fig)
+
+        return None
+
+    return save_figure(
+        fig,
+        f"{experiment}_lsh_comparison.png"
     )
-
-    fig.savefig(output_path, dpi=200)
-
-    plt.close(fig)
-
-    return output_path
 
 
 # -------------------- Generate all plots --------------------
@@ -359,9 +587,7 @@ def plot_results(csv_path=None):
 
     if "experiment" not in rows[0]:
 
-        raise ValueError(
-            "Run the updated main.py before generating plots"
-        )
+        raise ValueError("Missing experiment column")
 
     experiments = defaultdict(list)
 
@@ -377,6 +603,7 @@ def plot_results(csv_path=None):
             experiment
         )
 
+        # Compare clustering algorithms and search methods
         clustering_paths = plot_clustering_results(
             group,
             experiment,
@@ -386,6 +613,7 @@ def plot_results(csv_path=None):
 
         output_paths.extend(clustering_paths)
 
+        # Compare graph construction performance
         graph_path = plot_graph_results(
             group,
             experiment,
@@ -394,6 +622,18 @@ def plot_results(csv_path=None):
         )
 
         output_paths.append(graph_path)
+
+        # Compare LSH directly against exact search
+        comparison_path = plot_lsh_comparison(
+            group,
+            experiment,
+            x_key,
+            x_label
+        )
+
+        if comparison_path is not None:
+
+            output_paths.append(comparison_path)
 
     return output_paths
 
