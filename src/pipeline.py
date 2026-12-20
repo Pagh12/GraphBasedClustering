@@ -31,7 +31,8 @@ def run_pipeline(
     n_samples, k, n_clusters, algorithms,
     weighted=True, seed=42,
     graph_method="knn", radius=5.0,
-    n_features=784
+    n_features=784, search="exact",
+    bucket_width=5.0, n_hashes=3, n_tables=12, lsh_seed=42
 ):
 
     # 1. Load dataset
@@ -58,12 +59,17 @@ def run_pipeline(
         method=graph_method,
         k=k,
         radius=radius,
-        weighted=weighted
+        weighted=weighted,
+        search=search,
+        bucket_width=bucket_width,
+        n_hashes=n_hashes,
+        n_tables=n_tables,
+        lsh_seed=lsh_seed
     )
 
     if graph.nnz == 0:
         raise ValueError(
-            "Graph has no edges. Increase the radius or k."
+            "Graph has no edges. Increase the radius, k, or LSH candidate coverage."
         )
 
     # Structural graph statistics
@@ -103,6 +109,11 @@ def run_pipeline(
         result = {
             "graph_method": graph_method,
             "algorithm": algorithm,
+            "search": search,
+            "bucket_width": bucket_width if search == "lsh" else None,
+            "n_hashes": n_hashes if search == "lsh" else None,
+            "n_tables": n_tables if search == "lsh" else None,
+            "lsh_seed": lsh_seed if search == "lsh" else None,
             "samples": len(X),
             "dimensions": X.shape[1],
             "k": k if graph_method != "rnn" else None,
