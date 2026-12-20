@@ -6,7 +6,7 @@ DM8106 – Mining Massive Data Sets, University of Southern Denmark (SDU).
 
 This project investigates the trade-offs between clustering quality, runtime, memory usage and scalability in graph-based clustering of high-dimensional images.
 
-Images are represented as vertices in a geometric graph, with edges connecting similar data points. The project compares three graph construction methods and four clustering algorithms using established Python libraries. Ground-truth digit labels are used only for evaluation, not for graph construction, PCA or clustering.
+Images are represented as vertices in a geometric graph, with edges connecting similar data points. The project compares two graph construction methods (kNN and rNN), exact and approximate neighbor search, and four clustering algorithms. Euclidean LSH is implemented using NumPy. Ground-truth digit labels are used only for evaluation, not for graph construction, PCA or clustering.
 
 ## Dataset
 
@@ -69,12 +69,14 @@ GraphBasedClustering/
 │   ├── components/
 │   │   ├── __init__.py
 │   │   ├── load_data.py              # Load, normalize and reduce dimensions with PCA
-│   │   ├── construct_graph.py        # Graph construction methods
+│   │   ├── construct_graph.py        # kNN and rNN graph construction
+│   │   ├── lsh.py                    # Euclidean LSH candidate search
 │   │   ├── algorithms.py             # Clustering algorithms
 │   │   └── measurement.py            # Runtime and memory measurements
 │   ├── pipeline.py                  # Execute and evaluate the pipeline
 │   ├── main.py                      # Configure and run experiments
 │   └── plot.py                      # Save results and generate plots
+├── tests/test_graph.py              # Small synthetic graph tests
 ├── .dockerignore
 ├── .gitignore
 ├── Dockerfile
@@ -146,7 +148,11 @@ All experiment settings are defined in `src/main.py`.
 | PCA random state | 42 (fixed independently of clustering seeds) |
 | Target clusters | 10 (Spectral and MST) |
 | kNN | k = 20 |
-| Mutual kNN | k = 50 |
+| Neighbor search | Exact (brute force), LSH |
+| LSH bucket width | 5.0 |
+| LSH hashes per table | 3 |
+| LSH tables | 12 |
+| LSH seed | 42 (fixed independently of clustering seeds) |
 | rNN | radius = 7.0 |
 | Distance metric | Euclidean |
 | Similarity weight | 1 / (1 + distance) |
@@ -157,18 +163,18 @@ Graph settings are pilot configurations rather than proven optimal values. Valid
 
 - Sample sizes: 1,000, 5,000, 10,000 and 25,000.
 - Features: 784 (original pixels, no PCA).
-- Graphs: kNN, mutual kNN and radius graph.
+- Graphs: kNN and radius graph, each with exact and LSH search.
 - Weighted edges.
 - Algorithms: Spectral, Louvain, Label Propagation and MST.
 - Three seed repetitions.
 
-This experiment produces 144 clustering result rows if all runs complete.
+This experiment produces 192 clustering result rows if all runs complete.
 
 ### Experiment 2: dimensionality scalability
 
 - Samples: 5,000.
 - Feature sizes: 50, 200, 400 and 784.
-- Graph: weighted kNN with k = 20.
+- Graph: weighted kNN with k = 20, exact search.
 - All four clustering algorithms.
 - Three seed repetitions.
 
@@ -178,14 +184,14 @@ PCA preprocessing time is measured separately from graph construction and cluste
 
 - Samples: 5,000.
 - Features: 784.
-- Graph: kNN with k = 20.
+- Graph: kNN with k = 20, exact search.
 - Weighted and unweighted edges.
 - Algorithms: Spectral, Louvain and Label Propagation.
 - Three seed repetitions.
 
 MST is excluded from this particular experiment because unit edge weights create tied edge costs, making the selection of which tree edges to remove arbitrary. The experiment produces 18 clustering result rows if all runs complete.
 
-With all three experiments enabled, the default configuration performs 54 pipeline runs and produces 210 clustering result rows. These are planned counts, not a claim that the full benchmark has completed successfully.
+With all three experiments enabled, the default configuration performs 66 pipeline runs and produces 258 clustering result rows. These are planned counts, not a claim that the full benchmark has completed successfully.
 
 ### Running a smaller test
 
@@ -211,6 +217,9 @@ Load and normalize dataset
 Optional PCA dimensionality reduction
           |
           v
+Optional LSH index + candidate refinement
+          |
+          v
 Construct shared similarity graph
           |
           v
@@ -230,13 +239,12 @@ For each pipeline run, the graph is constructed once and shared between all sele
 
 ## Graph construction methods
 
-All three methods use exact brute-force Euclidean neighbor search and produce undirected sparse graphs.
+Both methods produce undirected sparse graphs. Choose `search="exact"` for the original scikit-learn brute-force baseline, or `search="lsh"` for approximate Euclidean search.
 
 | Method | Description |
 | --- | --- |
-| kNN | Connect two vertices if either is among the other's k nearest neighbors. |
-| Mutual kNN | Connect vertices only when both select each other as nearest neighbors. |
-| rNN | Connect two vertices if their Euclidean distance is within a fixed radius. |
+| kNN | Connect two vertices if either selects the other among its k nearest retrieved candidates. |
+| rNN | Connect retrieved candidates whose exact Euclidean distance is within a fixed radius. |
 
 For a weighted graph, Euclidean distance d is converted into similarity:
 
@@ -245,6 +253,47 @@ w = 1 / (1 + d)
 ```
 
 Closer images receive higher similarity weights. Unweighted graphs use unit weights.
+
+### Euclidean LSH
+
+Implemented in `src/components/lsh.py` using the Gaussian projection hash from lecture 17 (slides 10, 19, 23–24 and 33):
+
+```text
+h(x) = floor((a^T x + b) / bucket_width)
+a ~ N(0, I), b ~ Uniform(0, bucket_width)
+g(x) = (h_1(x), ..., h_n_hashes(x))
+```
+
+- Each independent hash table stores points by their concatenated hash key.
+- Each query retrieves the union of matching buckets, excluding itself.
+- kNN computes exact distances to the candidates and selects the nearest k.
+  If fewer than k candidates are available, it falls back to exact search for
+  that query to preserve k selections.
+- rNN checks exact distances against the radius, without an exact fallback.
+  Its edges are a subset of the exact radius graph; it can miss valid neighbors.
+- Bucket width controls interval width, not the number of images in a bucket.
+- Hash tables are built once per graph, within the measured graph construction stage.
+
+These fixed LSH settings are pilot values, not the lecture's theoretical
+parameter selection or a guarantee of sublinear search. Tune them on a small
+subset before the full benchmark. LSH can have higher overhead than exact search
+on small datasets; large buckets and frequent kNN fallbacks can eliminate gains.
+
+Example:
+
+```python
+graph = build_graph(
+    X, method="knn", k=20, weighted=True,
+    search="lsh", bucket_width=5.0, n_hashes=3, n_tables=12, lsh_seed=42
+)
+```
+
+Run the synthetic tests without MNIST8M:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
 
 ## Clustering algorithms
 
@@ -261,7 +310,7 @@ Spectral, Louvain and Label Propagation receive the configured clustering seed. 
 
 ## Evaluation metrics
 
-Each CSV row contains the experiment name, graph configuration, algorithm, sample count, actual dimensionality, weighting flag and seed, together with the following measurements.
+Each CSV row contains the experiment name, graph configuration, search method, LSH parameters (when enabled), algorithm, sample count, actual dimensionality, weighting flag and seed, together with the following measurements.
 
 | Metric / CSV field | Description |
 | --- | --- |
@@ -292,11 +341,11 @@ The x-axis varies by experiment: number of samples, number of features or graph 
 
 Examples of output filenames:
 
-- `sample_scalability_knn_k_20_clustering.png`
+- `sample_scalability_knn_k_20_exact_clustering.png`
 - `sample_scalability_graph_construction.png`
-- `dimension_scalability_knn_k_20_clustering.png`
+- `dimension_scalability_knn_k_20_exact_clustering.png`
 - `dimension_scalability_graph_construction.png`
-- `weight_comparison_knn_k_20_clustering.png`
+- `weight_comparison_knn_k_20_exact_clustering.png`
 - `weight_comparison_graph_construction.png`
 
 ## Reproducibility
@@ -317,6 +366,7 @@ git rev-parse HEAD
 ## Limitations and remaining work
 
 - Exact brute-force neighbor search requires pairwise distance computations whose cost grows quadratically with sample count for fixed dimensionality. Sparse graph storage does not eliminate the cost of computing distances.
+- LSH can omit true nearest neighbors and valid radius edges; its speed and quality must be measured empirically. kNN falls back to an exact search if candidate coverage is insufficient.
 - Radius graphs may become very dense at large sample sizes, making them expensive to construct and cluster. If a configuration cannot complete within the available time or memory, report the limitation.
 - Sequential subsets may not represent the full MNIST8M distribution; check the class distribution and document sampling limitations.
 - PCA changes the representation of the data as well as its feature count. Quality differences should therefore also be interpreted in terms of the information retained by PCA.
