@@ -20,7 +20,7 @@ def run_experiment(
             f"{n_samples} samples | "
             f"{n_features} features | "
             f"{graph_config['graph_method']} | "
-            f"search={graph_config.get('search', 'exact')} | "
+            f"search={graph_config['search']} | "
             f"weighted={weighted} | "
             f"seed={seed} ---"
         )
@@ -56,11 +56,12 @@ def main():
 
     seeds = [42, 43, 44]
 
-    sample_sizes = [1000, 5000, 10000, 25000]
+    sample_sizes = [1000, 5000]
 
     feature_sizes = [50, 200, 400, 784]
 
-    # Two graph rules, each with exact and approximate neighbor search.
+    # -------------------- LSH settings --------------------
+
     lsh_options = {
         "bucket_width": 5.0,
         "n_hashes": 3,
@@ -68,23 +69,46 @@ def main():
         "lsh_seed": 42
     }
 
-    knn_config = {"graph_method": "knn", "k": 20, "radius": None}
-    rnn_config = {"graph_method": "rnn", "k": None, "radius": 7.0}
+    # -------------------- Graph configurations --------------------
+
     graph_configs = [
-        {**config, "search": search,
-         **(lsh_options if search == "lsh" else {})}
-        for config in (knn_config, rnn_config)
-        for search in ("exact", "lsh")
+        {
+            "graph_method": "knn",
+            "search": "exact",
+            "k": 20,
+            "radius": None
+        },
+        {
+            "graph_method": "knn",
+            "search": "lsh",
+            "k": 20,
+            "radius": None,
+            **lsh_options
+        },
+        {
+            "graph_method": "rnn",
+            "search": "exact",
+            "k": None,
+            "radius": 7.0
+        },
+        {
+            "graph_method": "rnn",
+            "search": "lsh",
+            "k": None,
+            "radius": 7.0,
+            **lsh_options
+        }
     ]
+
+    # -------------------- Clustering algorithms --------------------
 
     algorithms = [
         "spectral",
-        "louvain",
-        "label_propagation",
-        "mst"
+        "louvain"
     ]
 
-    knn_config = graph_configs[0]  # Exact baseline for dimension and weight experiments.
+    # Exact kNN baseline
+    knn_config = graph_configs[0]
 
     # Enable or disable individual experiments
     run_sample_scalability = True
@@ -93,7 +117,7 @@ def main():
 
     # -------------------- Experiment 1 --------------------
     # Sample size scalability
-    # Fixed dimensionality, varying number of samples
+    # Compare exact and LSH search
 
     if run_sample_scalability:
 
@@ -114,7 +138,7 @@ def main():
 
     # -------------------- Experiment 2 --------------------
     # Dimensionality scalability
-    # Fixed number of samples, varying dimensionality
+    # Fixed number of samples, varying dimensions
 
     if run_dimension_scalability:
 
@@ -136,12 +160,6 @@ def main():
 
     if run_weight_comparison:
 
-        weight_algorithms = [
-            "spectral",
-            "louvain",
-            "label_propagation"
-        ]
-
         for weighted in [False, True]:
 
             run_experiment(
@@ -150,17 +168,23 @@ def main():
                 n_features=784,
                 graph_config=knn_config,
                 weighted=weighted,
-                algorithms=weight_algorithms,
+                algorithms=algorithms,
                 seeds=seeds,
                 all_results=all_results
             )
 
     # -------------------- Save results --------------------
 
-    output_path = save_results(all_results)
+    if all_results:
 
-    print(f"\nTotal results: {len(all_results)}")
-    print(f"Results saved to: {output_path}")
+        output_path = save_results(all_results)
+
+        print(f"\nTotal results: {len(all_results)}")
+        print(f"Results saved to: {output_path}")
+
+    else:
+
+        print("No experiments were executed.")
 
 
 if __name__ == "__main__":
