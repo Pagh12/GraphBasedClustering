@@ -45,14 +45,15 @@ def save_results(results, filename="benchmark.csv"):
 def graph_label(row):
 
     method = row["graph_method"]
+    search = row.get("search") or "exact"
 
     if method == "rnn":
-        return f"rNN (r={row['radius']})"
+        return f"rNN (r={row['radius']}, {search})"
 
-    if method == "mutual_knn":
-        return f"Mutual kNN (k={row['k']})"
+    if method == "mutual_knn":  # Support CSVs from older benchmarks.
+        return f"Mutual kNN (k={row['k']}, {search})"
 
-    return f"kNN (k={row['k']})"
+    return f"kNN (k={row['k']}, {search})"
 
 
 # -------------------- Experiment settings --------------------
