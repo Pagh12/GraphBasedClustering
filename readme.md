@@ -6,7 +6,9 @@ DM8106 – Mining Massive Data Sets, University of Southern Denmark (SDU).
 
 This project investigates the trade-offs between clustering quality, runtime, memory usage and scalability in graph-based clustering of high-dimensional images.
 
-Images are represented as vertices in a geometric graph, with edges connecting similar data points. The project compares two graph construction methods (kNN and rNN), exact and approximate neighbor search, and four clustering algorithms. Euclidean LSH is implemented using NumPy. Ground-truth digit labels are used only for evaluation, not for graph construction, PCA or clustering.
+Images are represented as vertices in a geometric graph, with edges connecting similar data points. The project compares two graph construction methods (kNN and rNN), two neighbor search approaches (exact brute force and Euclidean LSH), and two graph-based clustering algorithms (Spectral Clustering and Louvain). Euclidean LSH and graph construction are implemented using NumPy and SciPy. Ground-truth digit labels are used only for evaluation, not for graph construction, PCA or clustering.
+
+The main research question is whether approximate neighbor search reduces graph construction runtime and memory usage while maintaining clustering quality. The project also investigates the effects of graph construction method, dimensionality and edge weighting.
 
 ## Dataset
 
@@ -71,7 +73,7 @@ GraphBasedClustering/
 │   │   ├── load_data.py              # Load, normalize and reduce dimensions with PCA
 │   │   ├── construct_graph.py        # kNN and rNN graph construction
 │   │   ├── lsh.py                    # Euclidean LSH candidate search
-│   │   ├── algorithms.py             # Clustering algorithms
+│   │   ├── algorithms.py             # Spectral Clustering and Louvain
 │   │   └── measurement.py            # Runtime and memory measurements
 │   ├── pipeline.py                  # Execute and evaluate the pipeline
 │   ├── main.py                      # Configure and run experiments
@@ -130,9 +132,9 @@ Results are printed to the terminal and written to `results/benchmark.csv` after
 python -m src.plot
 ```
 
-The updated plotting script expects a CSV containing an `experiment` column. Generate a new CSV using the updated benchmark rather than using results from the older pipeline.
+The plotting script reads the existing `results/benchmark.csv`; it does not rerun clustering. The CSV should contain the `experiment` and `search` fields from the current pipeline. Exact and LSH results are plotted together for each graph method, with direct speedup, memory and quality comparisons where both search methods are available.
 
-Plots are saved as PNG files in `results/` and can be opened on the host without a graphical display in the container.
+Plots are saved as PNG files in `results/` and can be opened on the host without a graphical display in the container. Older PNG files are not automatically deleted.
 
 ## Experimental configuration
 
@@ -142,11 +144,11 @@ All experiment settings are defined in `src/main.py`.
 
 | Parameter | Value |
 | --- | --- |
-| Sample sizes | 1,000; 5,000; 10,000; 25,000 |
+| Sample sizes | 1,000; 5,000 |
 | Feature sizes | 50; 200; 400; 784 |
 | Clustering seeds | 42, 43, 44 |
 | PCA random state | 42 (fixed independently of clustering seeds) |
-| Target clusters | 10 (Spectral and MST) |
+| Target clusters | 10 (Spectral only; Louvain determines its own communities) |
 | kNN | k = 20 |
 | Neighbor search | Exact (brute force), LSH |
 | LSH bucket width | 5.0 |
@@ -161,24 +163,24 @@ Graph settings are pilot configurations rather than proven optimal values. Valid
 
 ### Experiment 1: sample scalability
 
-- Sample sizes: 1,000, 5,000, 10,000 and 25,000.
+- Sample sizes: 1,000 and 5,000.
 - Features: 784 (original pixels, no PCA).
 - Graphs: kNN and radius graph, each with exact and LSH search.
 - Weighted edges.
-- Algorithms: Spectral, Louvain, Label Propagation and MST.
+- Algorithms: Spectral Clustering and Louvain.
 - Three seed repetitions.
 
-This experiment produces 192 clustering result rows if all runs complete.
+This experiment performs 24 pipeline runs (2 sample sizes × 4 graph/search configurations × 3 seeds) and produces 48 clustering result rows.
 
 ### Experiment 2: dimensionality scalability
 
 - Samples: 5,000.
 - Feature sizes: 50, 200, 400 and 784.
 - Graph: weighted kNN with k = 20, exact search.
-- All four clustering algorithms.
+- Both clustering algorithms.
 - Three seed repetitions.
 
-PCA preprocessing time is measured separately from graph construction and clustering. The 784-feature configuration skips PCA. This experiment produces 48 clustering result rows if all runs complete.
+PCA preprocessing time is measured separately from graph construction and clustering. The 784-feature configuration skips PCA. This experiment performs 12 pipeline runs and produces 24 clustering result rows.
 
 ### Experiment 3: weighted vs. unweighted graphs
 
@@ -186,12 +188,19 @@ PCA preprocessing time is measured separately from graph construction and cluste
 - Features: 784.
 - Graph: kNN with k = 20, exact search.
 - Weighted and unweighted edges.
-- Algorithms: Spectral, Louvain and Label Propagation.
+- Algorithms: Spectral Clustering and Louvain.
 - Three seed repetitions.
 
-MST is excluded from this particular experiment because unit edge weights create tied edge costs, making the selection of which tree edges to remove arbitrary. The experiment produces 18 clustering result rows if all runs complete.
+This experiment performs 6 pipeline runs and produces 12 clustering result rows. Exact kNN is fixed in experiments 2 and 3 to isolate the effects of dimensionality and edge weighting.
 
-With all three experiments enabled, the default configuration performs 66 pipeline runs and produces 258 clustering result rows. These are planned counts, not a claim that the full benchmark has completed successfully.
+| Experiment | Pipeline runs | Clustering result rows |
+| --- | ---: | ---: |
+| Sample scalability | 24 | 48 |
+| Dimensionality scalability | 12 | 24 |
+| Weight comparison | 6 | 12 |
+| Total | 42 | 84 |
+
+These are planned counts for the current configuration when all runs complete successfully. The small test below produces eight clustering result rows.
 
 ### Running a smaller test
 
@@ -239,7 +248,7 @@ For each pipeline run, the graph is constructed once and shared between all sele
 
 ## Graph construction methods
 
-Both methods produce undirected sparse graphs. Choose `search="exact"` for the original scikit-learn brute-force baseline, or `search="lsh"` for approximate Euclidean search.
+Both methods produce undirected sparse graphs using the same implementation in `src/components/construct_graph.py`. Choose `search="exact"` to compare each image against all other images or `search="lsh"` to restrict the search to candidates retrieved from the hash tables. Both approaches use SciPy's `cdist` for exact Euclidean distance refinement, apply the same connection rule, assign the same weights, and construct a sparse CSR matrix. This isolates candidate selection as the main algorithmic difference. The exact baseline is implemented manually rather than using scikit-learn's optimized nearest-neighbor routines.
 
 | Method | Description |
 | --- | --- |
@@ -252,7 +261,7 @@ For a weighted graph, Euclidean distance d is converted into similarity:
 w = 1 / (1 + d)
 ```
 
-Closer images receive higher similarity weights. Unweighted graphs use unit weights.
+Closer images receive higher similarity weights. Unweighted graphs use unit weights. Self-edges are excluded, and the adjacency matrix is symmetrized using the union of directed neighbor selections (`graph.maximum(graph.T)`). Consequently, a kNN vertex can have more than k incident edges after symmetrization.
 
 ### Euclidean LSH
 
@@ -301,12 +310,10 @@ python -m unittest discover -s tests -v
 | --- | --- | --- |
 | Spectral clustering | Use eigenvectors of the graph Laplacian to represent and partition vertices. | scikit-learn |
 | Louvain | Optimize modularity by moving vertices between communities and combining communities. | igraph |
-| Label propagation | Iteratively assign community labels based on neighboring vertices and edge weights. | igraph |
-| MST clustering | Construct a minimum spanning tree or forest and remove expensive edges to form clusters. | SciPy |
 
-Spectral clustering targets ten clusters. Louvain and Label Propagation determine their own number of communities. MST also targets ten clusters where possible, but cutting edges cannot merge already disconnected components. MST converts similarity weights to positive edge costs (1 / w) before computing the spanning tree or forest.
+Spectral Clustering is the spectral-based method. It receives the precomputed adjacency matrix, uses a graph Laplacian-based embedding, and targets ten clusters. Louvain is the modularity-based method. It moves vertices between communities and aggregates communities to improve modularity; the number of communities is determined automatically.
 
-Spectral, Louvain and Label Propagation receive the configured clustering seed. MST is deterministic for the supplied graph in this setup; repeated runs are still useful for observing runtime and memory variation.
+Both algorithms receive the configured clustering seed and run on the same input graph for each pipeline run. The graph and LSH seed are held fixed across clustering seed repetitions.
 
 ## Evaluation metrics
 
@@ -317,7 +324,7 @@ Each CSV row contains the experiment name, graph configuration, search method, L
 | `ari` | Adjusted Rand Index: chance-adjusted agreement with the ground-truth labels; 1 is perfect, 0 is approximately chance, and negative values are possible. |
 | `nmi` | Normalized Mutual Information between cluster assignments and digit labels; ranges from 0 to 1. |
 | `pca_time` | PCA preprocessing wall-clock time in seconds; zero when PCA is skipped. |
-| `graph_time` | Graph construction wall-clock time in seconds. |
+| `graph_time` | Graph construction wall-clock time in seconds, including LSH indexing and any exact fallback. |
 | `clustering_time` | Clustering wall-clock time in seconds, including any graph conversion required by the algorithm. |
 | `pca_peak_memory_mib`, `graph_peak_memory_mib`, `clustering_peak_memory_mib` | Approximate peak process RSS during each measured stage, in MiB. PCA peak is empty when PCA is skipped. |
 | `pca_extra_memory_mib`, `graph_extra_memory_mib`, `clustering_extra_memory_mib` | Peak RSS minus the RSS at the beginning of that stage, in MiB. |
@@ -335,18 +342,39 @@ Dataset loading and normalization, graph statistics, score evaluation, CSV writi
 
 ### Generated plots
 
-For each experiment, the plotting script generates a clustering figure for each graph configuration with ARI, NMI, clustering runtime and clustering peak memory. A separate graph construction figure shows graph runtime, graph peak memory, average degree and PCA runtime.
+The current plotting script generates three kinds of figures:
 
-The x-axis varies by experiment: number of samples, number of features or graph weighting. Points represent the mean across seed repetitions and error bars show the sample standard deviation (zero for a single run). Graph-level measurements are counted once per seed at each plotted configuration rather than duplicated for every clustering algorithm.
+1. **Clustering quality and cost:** one figure per graph method and experiment, showing ARI, NMI, clustering runtime and clustering peak memory. Exact and LSH results for Spectral Clustering and Louvain are plotted together when present.
+2. **Graph construction performance:** graph construction time, peak graph memory, average degree and PCA time; all available graph/search combinations are compared.
+3. **Direct LSH comparison:** graph speedup, graph peak memory difference, ARI difference and NMI difference, using matching exact and LSH results for the same graph method, x-axis value and seed (and clustering algorithm for quality scores).
 
-Examples of output filenames:
+Exact search uses solid lines and LSH uses dashed lines in the standard comparison figures. The x-axis varies by experiment: sample count, feature count or graph weighting. Points represent means and error bars show sample standard deviations across seeds (zero for a single run). Graph-level measurements are counted once per seed rather than duplicated for each clustering algorithm.
 
-- `sample_scalability_knn_k_20_exact_clustering.png`
+| Direct comparison | Calculation | Interpretation |
+| --- | --- | --- |
+| Graph speedup | exact graph time / LSH graph time | Above 1 means LSH is faster. |
+| Peak memory difference | LSH peak memory - exact peak memory | Negative means LSH used less observed process memory. |
+| ARI difference | LSH ARI - exact ARI | Positive means LSH achieved higher ARI. |
+| NMI difference | LSH NMI - exact NMI | Positive means LSH achieved higher NMI. |
+
+Comparisons are calculated for each matched seed before aggregation. Experiments without paired exact and LSH results do not generate a direct LSH comparison figure.
+
+Expected output files if all default experiments complete:
+
+- `sample_scalability_knn_k_20_clustering.png`
+- `sample_scalability_rnn_r_7_0_clustering.png`
 - `sample_scalability_graph_construction.png`
-- `dimension_scalability_knn_k_20_exact_clustering.png`
+- `sample_scalability_lsh_comparison.png`
+- `dimension_scalability_knn_k_20_clustering.png`
 - `dimension_scalability_graph_construction.png`
-- `weight_comparison_knn_k_20_exact_clustering.png`
+- `weight_comparison_knn_k_20_clustering.png`
 - `weight_comparison_graph_construction.png`
+
+## Interpretation
+
+Compare exact search and LSH within the same graph method, sample size, features, weights and seed. Higher ARI/NMI indicates better agreement with digit labels, not necessarily better performance on all clustering tasks. Graph speedup is separate from clustering runtime: LSH changes candidate search and therefore can change the input graph and the resulting clustering cost.
+
+For kNN, each query selects k neighbors even if a fallback is needed, but LSH may miss true nearest neighbors. For rNN, approximation may remove valid radius edges and increase graph fragmentation. Changes in average degree, isolated vertices and connected components help explain changes in clustering quality. A faster graph is not inherently a better graph.
 
 ## Reproducibility
 
@@ -365,13 +393,13 @@ git rev-parse HEAD
 
 ## Limitations and remaining work
 
-- Exact brute-force neighbor search requires pairwise distance computations whose cost grows quadratically with sample count for fixed dimensionality. Sparse graph storage does not eliminate the cost of computing distances.
+- Exact brute-force neighbor search requires O(n²d) distance-computation time for n samples and d features. The implementation also sorts candidate distances for kNN. Sparse graph storage does not eliminate the computational cost of search. The Python edge lists and radius graph density can also increase peak memory; this is not a comparison against every optimized exact search implementation.
 - LSH can omit true nearest neighbors and valid radius edges; its speed and quality must be measured empirically. kNN falls back to an exact search if candidate coverage is insufficient.
 - Radius graphs may become very dense at large sample sizes, making them expensive to construct and cluster. If a configuration cannot complete within the available time or memory, report the limitation.
 - Sequential subsets may not represent the full MNIST8M distribution; check the class distribution and document sampling limitations.
 - PCA changes the representation of the data as well as its feature count. Quality differences should therefore also be interpreted in terms of the information retained by PCA.
 - RSS measurements are approximate and are taken in one shared process rather than fresh isolated processes for each algorithm.
-- Spectral clustering can issue warnings for disconnected graphs. MST may yield more clusters than requested or separate outliers into tiny clusters.
+- Spectral Clustering can issue warnings for disconnected graphs. Louvain may produce more or fewer than ten communities; this is part of the comparison.
 - The full benchmark and its results must be verified on the chosen experimental hardware. Parameter sensitivity can be studied by varying k and radius on a small subset before the main scalability experiments.
 
-The objective is to explain the observed quality and scalability trade-offs of the pipeline, rather than to develop new clustering algorithms.
+The objective is to explain the observed quality and scalability trade-offs between exact and approximate graph construction and the two clustering approaches.
