@@ -66,22 +66,15 @@ def main():
             "radius": None
         },
         {
-            "graph_method": "mutual_knn",
-            "k": 50,
-            "radius": None
-        },
-        {
             "graph_method": "rnn",
             "k": None,
-            "radius": 7.0
+            "radius": 1785.0
         }
     ]
 
     algorithms = [
         "spectral",
-        "louvain",
-        "label_propagation",
-        "mst"
+        "louvain"
     ]
 
     knn_config = graph_configs[0]
@@ -136,12 +129,6 @@ def main():
 
     if run_weight_comparison:
 
-        weight_algorithms = [
-            "spectral",
-            "louvain",
-            "label_propagation"
-        ]
-
         for weighted in [False, True]:
 
             run_experiment(
@@ -150,7 +137,7 @@ def main():
                 n_features=784,
                 graph_config=knn_config,
                 weighted=weighted,
-                algorithms=weight_algorithms,
+                algorithms=algorithms,
                 seeds=seeds,
                 all_results=all_results
             )

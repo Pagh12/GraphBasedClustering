@@ -49,9 +49,6 @@ def graph_label(row):
     if method == "rnn":
         return f"rNN (r={row['radius']})"
 
-    if method == "mutual_knn":
-        return f"Mutual kNN (k={row['k']})"
-
     return f"kNN (k={row['k']})"
 
 
@@ -293,7 +290,7 @@ def plot_graph_results(
             "Graph Construction Peak Memory (MiB)"
         ),
         ("average_degree", "Average Graph Degree"),
-        ("pca_time", "PCA Preprocessing Runtime (s)")
+        ("reduction_time", "Dimensionality Reduction Runtime (s)")
     ]
 
     graphs = list(dict.fromkeys(
