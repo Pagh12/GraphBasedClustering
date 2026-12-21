@@ -1,6 +1,6 @@
-from math import isfinite
-
 from sklearn.neighbors import NearestNeighbors
+
+from src.components.rnn import build_lsh_rnn_graph, build_rnn_graph
 
 
 # -------------------- 1. kNN and mutual kNN --------------------
@@ -37,42 +37,30 @@ def build_mutual_knn_graph(X, k, weighted=False):
     return build_knn_graph(X, k, weighted=weighted, mutual=True)
 
 
-# -------------------- 2. Radius-based graph --------------------
+# -------------------- 2. Graph selection --------------------
 
-def build_radius_graph(X, radius, weighted=False):
-    """Connect every pair of distinct points within the radius."""
-    if not isfinite(radius) or radius <= 0:
-        raise ValueError("radius must be positive and finite")
-
-    model = NearestNeighbors(
-        radius=radius,
-        algorithm="brute",
-        metric="euclidean"
-    )
-    model.fit(X)
-
-    # Omit the query matrix so each point excludes itself.
-    if weighted:
-        adjacency = model.radius_neighbors_graph(mode="distance")
-        adjacency.data = 1.0 / (1.0 + adjacency.data)
-    else:
-        adjacency = model.radius_neighbors_graph(mode="connectivity")
-
-    return adjacency.maximum(adjacency.T)
-
-
-# -------------------- 3. Graph selection --------------------
-
-def build_graph(X, method="knn", k=10, radius=5.0, weighted=False):
-    """Select a graph-construction method."""
+def build_graph(
+    X, method="knn", k=10, radius=5.0, weighted=False,
+    metric="euclidean", lsh_hashes=8, lsh_tables=10, lsh_width=None, seed=42
+):
+    """Select a graph-construction method. Returns (graph, info)."""
     if method in ("knn", "exact"):
-        return build_knn_graph(X, k, weighted)
+        return build_knn_graph(X, k, weighted), {}
 
     elif method == "mutual_knn":
-        return build_mutual_knn_graph(X, k, weighted)
+        return build_mutual_knn_graph(X, k, weighted), {}
 
     elif method == "rnn":
-        return build_radius_graph(X, radius, weighted)
+        return build_rnn_graph(X, radius, metric, weighted)
+
+    elif method == "lsh_rnn":
+        return build_lsh_rnn_graph(
+            X, radius, metric, weighted,
+            n_hashes=lsh_hashes,
+            n_tables=lsh_tables,
+            bucket_width=lsh_width,
+            seed=seed
+        )
 
     else:
         raise ValueError(f"Unknown graph method: {method}")

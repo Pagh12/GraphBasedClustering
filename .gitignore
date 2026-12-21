@@ -1,6 +1,8 @@
 # Dataset files
 Data/Raw/*
+Data/Processed/*
 !Data/Raw/.gitkeep
+.DS_Store
 
 # Python
 __pycache__/

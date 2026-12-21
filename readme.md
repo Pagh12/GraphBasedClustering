@@ -70,11 +70,15 @@ GraphBasedClustering/
 │   │   ├── __init__.py
 │   │   ├── load_data.py              # Load, normalize and reduce dimensions with PCA
 │   │   ├── construct_graph.py        # Graph construction methods
+│   │   ├── rnn.py                    # Exact rNN and LSH rNN graphs (from scratch)
 │   │   ├── algorithms.py             # Clustering algorithms
 │   │   └── measurement.py            # Runtime and memory measurements
 │   ├── pipeline.py                  # Execute and evaluate the pipeline
 │   ├── main.py                      # Configure and run experiments
-│   └── plot.py                      # Save results and generate plots
+│   ├── plot.py                      # Save results and generate plots
+│   ├── main_rnn.py                  # rNN and LSH rNN experiments
+│   ├── main_large.py                # rNN / LSH rNN on up to all 8.1M images
+│   └── plot_rnn.py                  # Plots for main_rnn.py and main_large.py
 ├── .dockerignore
 ├── .gitignore
 ├── Dockerfile
@@ -230,13 +234,13 @@ For each pipeline run, the graph is constructed once and shared between all sele
 
 ## Graph construction methods
 
-All three methods use exact brute-force Euclidean neighbor search and produce undirected sparse graphs.
+All three methods use exact brute-force neighbor search and produce undirected sparse graphs. rNN uses Euclidean distance by default; `metric="cosine"` is also supported.
 
 | Method | Description |
 | --- | --- |
 | kNN | Connect two vertices if either is among the other's k nearest neighbors. |
 | Mutual kNN | Connect vertices only when both select each other as nearest neighbors. |
-| rNN | Connect two vertices if their Euclidean distance is within a fixed radius. |
+| rNN | Connect two vertices if their distance is within a fixed radius. Implemented from scratch in `rnn.py`. |
 
 For a weighted graph, Euclidean distance d is converted into similarity:
 
@@ -298,6 +302,30 @@ Examples of output filenames:
 - `dimension_scalability_graph_construction.png`
 - `weight_comparison_knn_k_20_clustering.png`
 - `weight_comparison_graph_construction.png`
+
+## rNN and LSH rNN
+
+Exact rNN and LSH rNN graphs (`src/components/rnn.py`, from scratch) with Euclidean or cosine
+distance, clustered with Louvain and spectral clustering (`spectral_lcc`: spectral clustering of the
+largest connected component, other components as their own clusters).
+
+```bash
+python -m src.main_rnn                                  # results/rnn_benchmark.csv
+python -m src.plot_rnn
+python -m src.main_large                                # results/large_benchmark.csv
+python -m src.plot_rnn results/large_benchmark.csv
+```
+
+Settings are at the top of each script.
+
+| Script | Experiments |
+| --- | --- |
+| `main_rnn.py` | 10,000 images, 784 features: radius sweep (exact and LSH), LSH AND/OR sweep, scalability 5k–50k at a fixed radius |
+| `main_large.py` | PCA to 50 dimensions, radius per n for 20 neighbors on average, LSH tuned per n for 90% edge recall. 50k–250k: all combinations; 500k–8.1M: LSH rNN + Louvain |
+
+`main_large.py` caches the PCA features in `Data/Processed/` (keep it out of Git), skips
+combinations already in its CSV when restarted, and records Louvain as `skipped: not enough memory`
+when the graph does not fit in memory (at 8.1M images on a 16 GB machine).
 
 ## Reproducibility
 
