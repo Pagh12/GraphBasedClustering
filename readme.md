@@ -8,7 +8,7 @@ This project investigates the trade-offs between clustering quality, runtime, me
 
 Images are represented as vertices in a geometric graph, with edges connecting similar data points. The project compares two graph construction methods and two clustering algorithms using established Python libraries. Ground-truth digit labels are used only for evaluation, not for graph construction or clustering.
 
-This merged branch preserves Marcus's LSH kNN and exact rNN pipeline (`src.main`) alongside Rasmus's exact and LSH rNN experiments (`src.main_rnn`, `src.main_large`). The documentation below covers Marcus's pipeline unless otherwise specified; see [rNN and LSH rNN](#rnn-and-lsh-rnn) for Rasmus's experiments.
+This merged branch preserves Marcus's LSH kNN and exact rNN pipeline (`src.main`) alongside Rasmus's exact and LSH rNN experiments (`python -m src.main rnn`, `python -m src.main large`). The documentation below covers Marcus's pipeline unless otherwise specified; see [rNN and LSH rNN](#rnn-and-lsh-rnn) for Rasmus's experiments.
 
 ## Dataset
 
@@ -70,13 +70,14 @@ GraphBasedClustering/
 ├── src/
 │   ├── components/
 │   │   ├── __init__.py
-│   │   ├── load_data.py              # Load data and reduce dimensions with random projection
-│   │   ├── construct_graph.py        # Graph construction methods
+│   │   ├── load_data.py              # Load data; random projection (Marcus) / PCA, pixels in [0, 1] (`*_rnn`)
+│   │   ├── construct_graph.py        # LSH kNN and rNN (Marcus); exact/mutual kNN, rNN, LSH rNN (`*_rnn`)
+│   │   ├── rnn.py                    # Exact rNN and LSH rNN graphs (from scratch)
 │   │   ├── algorithms.py             # Clustering algorithms
 │   │   └── measurement.py            # Runtime and memory measurements
-│   ├── pipeline.py                  # Execute and evaluate the pipeline
-│   ├── main.py                      # Configure and run experiments
-│   └── plot.py                      # Save results and generate plots
+│   ├── pipeline.py                  # run_pipeline (Marcus) and run_pipeline_rnn (Rasmus)
+│   ├── main.py                      # Experiments: default, `rnn` and `large` modes
+│   └── plot.py                      # Save results and generate plots (`rnn` mode for rNN plots)
 ├── .dockerignore
 ├── .gitignore
 ├── Dockerfile
@@ -304,20 +305,20 @@ distance, clustered with Louvain and spectral clustering (`spectral_lcc`: spectr
 largest connected component, other components as their own clusters).
 
 ```bash
-python -m src.main_rnn                                  # results/rnn_benchmark.csv
-python -m src.plot_rnn
-python -m src.main_large                                # results/large_benchmark.csv
-python -m src.plot_rnn results/large_benchmark.csv
+python -m src.main rnn                                  # results/rnn_benchmark.csv
+python -m src.plot rnn
+python -m src.main large                                # results/large_benchmark.csv
+python -m src.plot rnn results/large_benchmark.csv
 ```
 
-Settings are at the top of each script. Rasmus's rNN pipeline uses `src/components/load_data_rnn.py` (pixels normalized to 0–1, with PCA for reduced dimensions), `construct_graph_rnn.py`, `algorithms_rnn.py`, and `src/pipeline_rnn.py`. Marcus's pipeline uses unnormalized 0–255 pixels and random projection. The radius settings and preprocessing are specific to their respective pipelines; the CSV schemas differ, so use the matching plot module.
+Settings are at the top of each section of `src/main.py` (constants prefixed `RNN_` / `LARGE_` where names would clash). Rasmus's rNN pipeline uses `load_dataset_rnn` and `reduce_dimensions_rnn` in `src/components/load_data.py` (pixels normalized to 0–1, with PCA for reduced dimensions), `build_graph_rnn` in `construct_graph.py`, and `run_pipeline_rnn` in `src/pipeline.py`. Marcus's pipeline uses unnormalized 0–255 pixels and random projection. The radius settings and preprocessing are specific to their respective pipelines; the CSV schemas differ, so use the matching plot mode.
 
-| Script | Experiments |
+| Mode | Experiments |
 | --- | --- |
-| `main_rnn.py` | 10,000 images, 784 features: radius sweep (exact and LSH), LSH AND/OR sweep, scalability 5k–50k at a fixed radius |
-| `main_large.py` | PCA to 50 dimensions, radius per n for 20 neighbors on average, LSH tuned per n for 90% edge recall. 50k–250k: all combinations; 500k–8.1M: LSH rNN + Louvain |
+| `rnn` | 10,000 images, 784 features: radius sweep (exact and LSH), LSH AND/OR sweep, scalability 5k–50k at a fixed radius |
+| `large` | PCA to 50 dimensions, radius per n for 20 neighbors on average, LSH tuned per n for 90% edge recall. 50k–250k: all combinations; 500k–8.1M: LSH rNN + Louvain |
 
-`main_large.py` caches the PCA features in `Data/Processed/` (keep it out of Git), skips
+`python -m src.main large` caches the PCA features in `Data/Processed/` (keep it out of Git), skips
 combinations already in its CSV when restarted, and records Louvain as `skipped: not enough memory`
 when the graph does not fit in memory (at 8.1M images on a 16 GB machine).
 
