@@ -6,7 +6,7 @@ DM8106 – Mining Massive Data Sets, University of Southern Denmark (SDU).
 
 This project investigates the trade-offs between clustering quality, runtime, memory usage and scalability in graph-based clustering of high-dimensional images.
 
-Images are represented as vertices in a geometric graph, with edges connecting similar data points. The project compares three graph construction methods and four clustering algorithms using established Python libraries. Ground-truth digit labels are used only for evaluation, not for graph construction, PCA or clustering.
+Images are represented as vertices in a geometric graph, with edges connecting similar data points. The project compares two graph construction methods and two clustering algorithms using established Python libraries. Ground-truth digit labels are used only for evaluation, not for graph construction or clustering.
 
 ## Dataset
 
@@ -17,7 +17,7 @@ The project uses MNIST8M, a dataset containing 8,100,000 grayscale handwritten d
 - Classes: digits 0–9.
 - HDF5 dataset key: `MNIST8M`.
 - HDF5 shape: `(784, 8100000)`.
-- Pixel values: normalized from 0–255 to 0–1 as 32-bit floating-point numbers when loaded.
+- Pixel values: 0–255, converted to 32-bit floating-point numbers when loaded.
 
 ### Download the dataset
 
@@ -49,7 +49,7 @@ Use `labels.txt`, not `labels.mat`, as the Python loader expects a text file. Ne
 
 ### Dimensionality reduction
 
-The loader normalizes the pixels to floating-point values in the range [0, 1]. For experiments with fewer than 784 features, scikit-learn's Principal Component Analysis (PCA) projects the normalized images into the requested number of dimensions. PCA uses a fixed random state of 42 and is fitted to the current dataset subset without labels. At 784 features, PCA is skipped.
+The loader converts the pixels to floating-point values and keeps their original range of 0–255. For experiments with fewer than 784 features, random projection reduces the images to the requested number of dimensions: each image is multiplied by a matrix of random directions, scaled so that distances between images stay approximately the same. The directions use a fixed random seed of 0 and do not depend on the data. At 784 features, the projection is skipped.
 
 The loader currently uses the first requested number of images and their matching labels. This makes the subsets deterministic and nested, but they are not randomly sampled.
 
@@ -68,7 +68,7 @@ GraphBasedClustering/
 ├── src/
 │   ├── components/
 │   │   ├── __init__.py
-│   │   ├── load_data.py              # Load, normalize and reduce dimensions with PCA
+│   │   ├── load_data.py              # Load data and reduce dimensions with random projection
 │   │   ├── construct_graph.py        # Graph construction methods
 │   │   ├── algorithms.py             # Clustering algorithms
 │   │   └── measurement.py            # Runtime and memory measurements
@@ -143,36 +143,35 @@ All experiment settings are defined in `src/main.py`.
 | Sample sizes | 1,000; 5,000; 10,000; 25,000 |
 | Feature sizes | 50; 200; 400; 784 |
 | Clustering seeds | 42, 43, 44 |
-| PCA random state | 42 (fixed independently of clustering seeds) |
-| Target clusters | 10 (Spectral and MST) |
+| Random projection seed | 0 (fixed independently of clustering seeds) |
+| Target clusters | 10 (Spectral) |
 | kNN | k = 20 |
-| Mutual kNN | k = 50 |
-| rNN | radius = 7.0 |
+| rNN | radius = 1785.0 |
 | Distance metric | Euclidean |
-| Similarity weight | 1 / (1 + distance) |
+| Similarity weight | Gaussian kernel: exp(-(distance / median distance)²) |
 
 Graph settings are pilot configurations rather than proven optimal values. Validate them on a small subset and keep the selected values fixed in the scalability experiments.
 
 ### Experiment 1: sample scalability
 
 - Sample sizes: 1,000, 5,000, 10,000 and 25,000.
-- Features: 784 (original pixels, no PCA).
-- Graphs: kNN, mutual kNN and radius graph.
+- Features: 784 (original pixels, no projection).
+- Graphs: kNN and radius graph.
 - Weighted edges.
-- Algorithms: Spectral, Louvain, Label Propagation and MST.
+- Algorithms: Spectral and Louvain.
 - Three seed repetitions.
 
-This experiment produces 144 clustering result rows if all runs complete.
+This experiment produces 48 clustering result rows if all runs complete.
 
 ### Experiment 2: dimensionality scalability
 
 - Samples: 5,000.
 - Feature sizes: 50, 200, 400 and 784.
 - Graph: weighted kNN with k = 20.
-- All four clustering algorithms.
+- Algorithms: Spectral and Louvain.
 - Three seed repetitions.
 
-PCA preprocessing time is measured separately from graph construction and clustering. The 784-feature configuration skips PCA. This experiment produces 48 clustering result rows if all runs complete.
+Random projection time is measured separately from graph construction and clustering. The 784-feature configuration skips the projection. This experiment produces 24 clustering result rows if all runs complete.
 
 ### Experiment 3: weighted vs. unweighted graphs
 
@@ -180,12 +179,12 @@ PCA preprocessing time is measured separately from graph construction and cluste
 - Features: 784.
 - Graph: kNN with k = 20.
 - Weighted and unweighted edges.
-- Algorithms: Spectral, Louvain and Label Propagation.
+- Algorithms: Spectral and Louvain.
 - Three seed repetitions.
 
-MST is excluded from this particular experiment because unit edge weights create tied edge costs, making the selection of which tree edges to remove arbitrary. The experiment produces 18 clustering result rows if all runs complete.
+This experiment produces 12 clustering result rows if all runs complete.
 
-With all three experiments enabled, the default configuration performs 54 pipeline runs and produces 210 clustering result rows. These are planned counts, not a claim that the full benchmark has completed successfully.
+With all three experiments enabled, the default configuration performs 42 pipeline runs and produces 84 clustering result rows. These are planned counts, not a claim that the full benchmark has completed successfully.
 
 ### Running a smaller test
 
@@ -205,10 +204,10 @@ The three Boolean settings allow experiments to be enabled or disabled independe
 ## Pipeline
 
 ```text
-Load and normalize dataset
+Load dataset
           |
           v
-Optional PCA dimensionality reduction
+Optional random projection
           |
           v
 Construct shared similarity graph
@@ -226,22 +225,21 @@ Save measurements to CSV
 Generate plots separately
 ```
 
-For each pipeline run, the graph is constructed once and shared between all selected clustering algorithms. The same dataset subset and graph parameters are used across seed repetitions. Graph construction and PCA are repeated for each seed, which also provides repeated runtime and memory measurements.
+For each pipeline run, the graph is constructed once and shared between all selected clustering algorithms. The same dataset subset and graph parameters are used across seed repetitions. Graph construction and random projection are repeated for each seed, which also provides repeated runtime and memory measurements.
 
 ## Graph construction methods
 
-All three methods use exact brute-force Euclidean neighbor search and produce undirected sparse graphs.
+Both methods use Euclidean distance and produce undirected sparse graphs. The kNN graph finds approximate neighbors with locality-sensitive hashing (LSH), while the radius graph uses exact brute-force search.
 
 | Method | Description |
 | --- | --- |
 | kNN | Connect two vertices if either is among the other's k nearest neighbors. |
-| Mutual kNN | Connect vertices only when both select each other as nearest neighbors. |
 | rNN | Connect two vertices if their Euclidean distance is within a fixed radius. |
 
-For a weighted graph, Euclidean distance d is converted into similarity:
+For a weighted graph, Euclidean distance d is converted into similarity with the Gaussian kernel, where m is the median distance over the graph's edges before they are made undirected:
 
 ```text
-w = 1 / (1 + d)
+w = exp(-(d / m)²)
 ```
 
 Closer images receive higher similarity weights. Unweighted graphs use unit weights.
@@ -252,12 +250,10 @@ Closer images receive higher similarity weights. Unweighted graphs use unit weig
 | --- | --- | --- |
 | Spectral clustering | Use eigenvectors of the graph Laplacian to represent and partition vertices. | scikit-learn |
 | Louvain | Optimize modularity by moving vertices between communities and combining communities. | igraph |
-| Label propagation | Iteratively assign community labels based on neighboring vertices and edge weights. | igraph |
-| MST clustering | Construct a minimum spanning tree or forest and remove expensive edges to form clusters. | SciPy |
 
-Spectral clustering targets ten clusters. Louvain and Label Propagation determine their own number of communities. MST also targets ten clusters where possible, but cutting edges cannot merge already disconnected components. MST converts similarity weights to positive edge costs (1 / w) before computing the spanning tree or forest.
+Spectral clustering targets ten clusters. Louvain determines its own number of communities.
 
-Spectral, Louvain and Label Propagation receive the configured clustering seed. MST is deterministic for the supplied graph in this setup; repeated runs are still useful for observing runtime and memory variation.
+Both algorithms receive the configured clustering seed.
 
 ## Evaluation metrics
 
@@ -267,11 +263,11 @@ Each CSV row contains the experiment name, graph configuration, algorithm, sampl
 | --- | --- |
 | `ari` | Adjusted Rand Index: chance-adjusted agreement with the ground-truth labels; 1 is perfect, 0 is approximately chance, and negative values are possible. |
 | `nmi` | Normalized Mutual Information between cluster assignments and digit labels; ranges from 0 to 1. |
-| `pca_time` | PCA preprocessing wall-clock time in seconds; zero when PCA is skipped. |
+| `reduction_time` | Random projection wall-clock time in seconds; zero when it is skipped. |
 | `graph_time` | Graph construction wall-clock time in seconds. |
 | `clustering_time` | Clustering wall-clock time in seconds, including any graph conversion required by the algorithm. |
-| `pca_peak_memory_mib`, `graph_peak_memory_mib`, `clustering_peak_memory_mib` | Approximate peak process RSS during each measured stage, in MiB. PCA peak is empty when PCA is skipped. |
-| `pca_extra_memory_mib`, `graph_extra_memory_mib`, `clustering_extra_memory_mib` | Peak RSS minus the RSS at the beginning of that stage, in MiB. |
+| `reduction_peak_memory_mib`, `graph_peak_memory_mib`, `clustering_peak_memory_mib` | Approximate peak process RSS during each measured stage, in MiB. The reduction peak is empty when the projection is skipped. |
+| `reduction_extra_memory_mib`, `graph_extra_memory_mib`, `clustering_extra_memory_mib` | Peak RSS minus the RSS at the beginning of that stage, in MiB. |
 | `vertices`, `edges`, `average_degree` | Graph size and sparsity. |
 | `isolated_vertices`, `connected_components` | Graph connectivity. |
 | Cluster statistics | Number of clusters, largest and smallest cluster size, singleton clusters and largest-cluster fraction. |
@@ -282,11 +278,11 @@ The helper `src/components/measurement.py` uses `perf_counter()` for elapsed wal
 
 Peak RSS is the observed total process memory, not memory allocated exclusively by an individual algorithm. The additional RSS metric reports the increase above the stage's initial baseline. Sampling can miss very short memory peaks, and prior operations, allocator behavior and shared data can influence RSS.
 
-Dataset loading and normalization, graph statistics, score evaluation, CSV writing and plotting are outside the measured PCA, graph construction and clustering stages. Measurements are approximate and the monitoring thread introduces some overhead.
+Dataset loading, graph statistics, score evaluation, CSV writing and plotting are outside the measured random projection, graph construction and clustering stages. Measurements are approximate and the monitoring thread introduces some overhead.
 
 ### Generated plots
 
-For each experiment, the plotting script generates a clustering figure for each graph configuration with ARI, NMI, clustering runtime and clustering peak memory. A separate graph construction figure shows graph runtime, graph peak memory, average degree and PCA runtime.
+For each experiment, the plotting script generates a clustering figure for each graph configuration with ARI, NMI, clustering runtime and clustering peak memory. A separate graph construction figure shows graph runtime, graph peak memory, average degree and random projection runtime.
 
 The x-axis varies by experiment: number of samples, number of features or graph weighting. Points represent the mean across seed repetitions and error bars show the sample standard deviation (zero for a single run). Graph-level measurements are counted once per seed at each plotted configuration rather than duplicated for every clustering algorithm.
 
@@ -316,12 +312,12 @@ git rev-parse HEAD
 
 ## Limitations and remaining work
 
-- Exact brute-force neighbor search requires pairwise distance computations whose cost grows quadratically with sample count for fixed dimensionality. Sparse graph storage does not eliminate the cost of computing distances.
+- The kNN graph is approximate, so some true nearest neighbors are missed. The radius graph uses exact brute-force search, which requires pairwise distance computations whose cost grows quadratically with sample count for fixed dimensionality. Sparse graph storage does not eliminate the cost of computing distances.
 - Radius graphs may become very dense at large sample sizes, making them expensive to construct and cluster. If a configuration cannot complete within the available time or memory, report the limitation.
 - Sequential subsets may not represent the full MNIST8M distribution; check the class distribution and document sampling limitations.
-- PCA changes the representation of the data as well as its feature count. Quality differences should therefore also be interpreted in terms of the information retained by PCA.
+- Random projection only preserves distances approximately, and less accurately with fewer features. Quality differences should therefore also be interpreted in terms of this loss of accuracy.
 - RSS measurements are approximate and are taken in one shared process rather than fresh isolated processes for each algorithm.
-- Spectral clustering can issue warnings for disconnected graphs. MST may yield more clusters than requested or separate outliers into tiny clusters.
+- Spectral clustering can issue warnings for disconnected graphs.
 - The full benchmark and its results must be verified on the chosen experimental hardware. Parameter sensitivity can be studied by varying k and radius on a small subset before the main scalability experiments.
 
 The objective is to explain the observed quality and scalability trade-offs of the pipeline, rather than to develop new clustering algorithms.

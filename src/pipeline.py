@@ -30,26 +30,26 @@ def evaluate(y, clusters):
 def run_pipeline(
     n_samples, k, n_clusters, algorithms,
     weighted=True, seed=42,
-    graph_method="knn", radius=5.0,
+    graph_method="knn", radius=1275.0,
     n_features=784
 ):
 
     # 1. Load dataset
     X, y = load_dataset(n_samples)
 
-    # 2. Reduce dimensionality using PCA
+    # 2. Reduce dimensionality using random projection
     if n_features != X.shape[1]:
 
-        X, pca_time, pca_peak, pca_extra = measure(
+        X, reduction_time, reduction_peak, reduction_extra = measure(
             reduce_dimensions,
             X,
             n_features
         )
 
     else:
-        pca_time = 0.0
-        pca_peak = None
-        pca_extra = 0.0
+        reduction_time = 0.0
+        reduction_peak = None
+        reduction_extra = 0.0
 
     # 3. Construct shared graph
     graph, graph_time, graph_peak, graph_extra = measure(
@@ -111,13 +111,13 @@ def run_pipeline(
             "seed": seed,
 
             # Runtime
-            "pca_time": pca_time,
+            "reduction_time": reduction_time,
             "graph_time": graph_time,
             "clustering_time": clustering_time,
 
             # Memory usage (MiB)
-            "pca_peak_memory_mib": pca_peak,
-            "pca_extra_memory_mib": pca_extra,
+            "reduction_peak_memory_mib": reduction_peak,
+            "reduction_extra_memory_mib": reduction_extra,
 
             "graph_peak_memory_mib": graph_peak,
             "graph_extra_memory_mib": graph_extra,
