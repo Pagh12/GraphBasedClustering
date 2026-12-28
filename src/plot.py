@@ -396,7 +396,7 @@ def plot_results(csv_path=None):
     return output_paths
 
 
-# ==================== rNN and LSH rNN plots (previously plot_rnn.py) ====================
+# ==================== rNN and kNN plots ====================
 
 PLOTS = {
     "radius": {"experiments": ["rnn_radius", "lsh_radius"], "x": "radius",
@@ -410,11 +410,24 @@ PLOTS = {
                           "extra": ["radius", "lsh_hashes", "lsh_tables"]},
 }
 
+KNN_PLOTS = {
+    "k": {"experiments": ["knn_k", "lsh_knn_k"], "x": "k",
+          "series": "graph_method", "extra": ["found_neighbor_fraction"]},
+    "lsh_and_or": {"experiments": ["lsh_knn_and_or"], "x": "lsh_tables",
+                   "series": "lsh_hashes", "extra": ["found_neighbor_fraction"]},
+    "sample_scalability": {"experiments": ["knn_sample_scalability"], "x": "samples",
+                           "series": "graph_method", "log": True},
+    "large_scalability": {"experiments": ["knn_large_scalability"], "x": "samples",
+                          "series": "graph_method", "log": True,
+                          "extra": ["lsh_hashes", "lsh_tables"]},
+}
+
 CLUSTERING_METRICS = ["ami", "nmi", "clusters_found", "clustering_time"]
 GRAPH_METRICS = ["graph_time", "graph_peak_memory_mib", "average_degree", "isolated_fraction",
                  "edge_recall", "candidate_pairs"]
 
-NAMES = {"louvain": "Louvain", "spectral_lcc": "Spectral", "rnn": "exact rNN", "lsh_rnn": "LSH rNN"}
+NAMES = {"louvain": "Louvain", "spectral_lcc": "Spectral", "rnn": "exact rNN", "lsh_rnn": "LSH rNN",
+         "knn": "exact kNN", "lsh_knn": "LSH kNN"}
 
 
 def number(value):
@@ -471,18 +484,18 @@ def plot_figure(rows, spec, metrics, by_algorithm, title, path):
     print(f"Plot saved to: {path}")
 
 
-def plot_rnn_results(csv_path):
+def plot_experiments(csv_path, plots=PLOTS, prefix="rnn"):
 
     rows = [r for r in csv.DictReader(open(csv_path)) if r.get("step", "cluster") == "cluster"]
 
-    for name, spec in PLOTS.items():
+    for name, spec in plots.items():
         by_metric = defaultdict(list)
         for row in rows:
             if row.get("experiment") in spec["experiments"]:
                 by_metric[row["metric"]].append(row)
 
         for metric, group in by_metric.items():
-            stem = RESULTS_DIR / f"rnn_{name}_{re.sub('[^a-z0-9]+', '_', metric)}"
+            stem = RESULTS_DIR / f"{prefix}_{name}_{re.sub('[^a-z0-9]+', '_', metric)}"
             plot_figure(group, spec, CLUSTERING_METRICS, True, f"{name} | {metric} | clustering",
                         f"{stem}_clustering.png")
             plot_figure(group, spec, GRAPH_METRICS + spec.get("extra", []), False, f"{name} | {metric} | graph construction",
@@ -494,7 +507,11 @@ def plot_rnn_results(csv_path):
 if __name__ == "__main__":
 
     if len(sys.argv) > 1 and sys.argv[1] == "rnn":
-        plot_rnn_results(sys.argv[2] if len(sys.argv) > 2 else RESULTS_DIR / "rnn_benchmark.csv")
+        plot_experiments(sys.argv[2] if len(sys.argv) > 2 else RESULTS_DIR / "rnn_benchmark.csv")
+
+    elif len(sys.argv) > 1 and sys.argv[1] == "knn":
+        plot_experiments(sys.argv[2] if len(sys.argv) > 2 else RESULTS_DIR / "knn_benchmark.csv",
+                         KNN_PLOTS, "knn")
 
     else:
 

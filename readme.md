@@ -70,12 +70,12 @@ GraphBasedClustering/
 ├── src/
 │   ├── components/
 │   │   ├── __init__.py
-│   │   ├── load_data.py              # Load data; random projection (Marcus) / PCA, pixels in [0, 1] (`*_rnn`)
-│   │   ├── construct_graph.py        # LSH kNN and rNN (Marcus); exact/mutual kNN, rNN, LSH rNN (`*_rnn`)
+│   │   ├── load_data.py              # Load data (optionally scaled to [0, 1]); random projection or PCA
+│   │   ├── construct_graph.py        # kNN (exact, LSH), rNN; build_graph (Marcus), build_graph_rnn (rNN/kNN runs)
 │   │   ├── rnn.py                    # Exact rNN and LSH rNN graphs (from scratch)
 │   │   ├── algorithms.py             # Clustering algorithms
 │   │   └── measurement.py            # Runtime and memory measurements
-│   ├── pipeline.py                  # run_pipeline (Marcus) and run_pipeline_rnn (Rasmus)
+│   ├── pipeline.py                  # run_pipeline (Marcus) and run_pipeline_rnn (rNN and kNN runs)
 │   ├── main.py                      # Experiments: default, `rnn` and `large` modes
 │   └── plot.py                      # Save results and generate plots (`rnn` mode for rNN plots)
 ├── .dockerignore
@@ -91,11 +91,17 @@ The dataset files and generated results are excluded from Git. The empty dataset
 
 ### Requirements
 
-- Docker
-- Linux, WSL or another environment capable of running Docker
+- Docker (or Python 3.11 without Docker, see below)
+- Linux, WSL, macOS or another environment capable of running Docker
 - The two MNIST8M dataset files described above
 
-The Dockerfile uses Python 3.11 and installs NumPy, h5py, Matplotlib, scikit-learn, SciPy, igraph and psutil from `requirements.txt`.
+The Dockerfile uses Python 3.11.11 and installs NumPy, h5py, Matplotlib, scikit-learn, SciPy, igraph and psutil from `requirements.txt`, pinned to the versions used for the reported results. All of them install as prebuilt wheels on both x86-64 and ARM (Apple Silicon) Linux.
+
+Without Docker, create a Python 3.11 environment and install the same versions:
+
+```bash
+pip install -r requirements.txt
+```
 
 ### 1. Build the Docker image
 
@@ -115,23 +121,31 @@ docker run --rm -it --name mmd-container -v "$PWD:/app" mmd
 
 The project directory is mounted at `/app`, so code, local data and outputs remain accessible on the host. Dataset files are not copied into the Docker image.
 
+The container can only use the memory Docker allows it (Docker Desktop: Settings → Resources → Memory, often 8 GB by default). That is enough for `main`, `rnn` and `knn`. Give Docker more memory for `large` and `knn_large`; the largest `large` runs need more than 16 GB and record Louvain as `skipped: not enough memory` when it does not fit.
+
 ### 3. Run experiments
 
 Inside the container:
 
 ```bash
-python -m src.main
+python -m src.main rnn          # rNN and LSH rNN (results/rnn_benchmark.csv)
+python -m src.main large        # rNN and LSH rNN up to 8.1M images (results/large_benchmark.csv)
+python -m src.main knn          # kNN and LSH kNN (results/knn_benchmark.csv)
+python -m src.main knn_large    # kNN and LSH kNN up to 250k images (results/knn_large_benchmark.csv)
 ```
 
-Results are printed to the terminal and written to `results/benchmark.csv` after each completed pipeline run. Starting a new benchmark overwrites the previous CSV once the first new pipeline succeeds; this is not a resume mechanism. Back up previous outputs before running a new benchmark.
+The sections below describe each mode in detail.
+
+Results are printed to the terminal and written to the CSV in `results/` after each completed pipeline run. `rnn` and `knn` start over and overwrite their CSV, so back up previous outputs first; `large` and `knn_large` skip the combinations already in their CSV when restarted.
 
 ### 4. Generate plots
 
 ```bash
-python -m src.plot
+python -m src.plot rnn                                  # from results/rnn_benchmark.csv
+python -m src.plot rnn results/large_benchmark.csv
+python -m src.plot knn                                  # from results/knn_benchmark.csv
+python -m src.plot knn results/knn_large_benchmark.csv
 ```
-
-The updated plotting script expects a CSV containing an `experiment` column. Generate a new CSV using the updated benchmark rather than using results from the older pipeline.
 
 Plots are saved as PNG files in `results/` and can be opened on the host without a graphical display in the container.
 
@@ -311,7 +325,7 @@ python -m src.main large                                # results/large_benchmar
 python -m src.plot rnn results/large_benchmark.csv
 ```
 
-Settings are at the top of each section of `src/main.py` (constants prefixed `RNN_` / `LARGE_` where names would clash). Rasmus's rNN pipeline uses `load_dataset_rnn` and `reduce_dimensions_rnn` in `src/components/load_data.py` (pixels normalized to 0–1, with PCA for reduced dimensions), `build_graph_rnn` in `construct_graph.py`, and `run_pipeline_rnn` in `src/pipeline.py`. Marcus's pipeline uses unnormalized 0–255 pixels and random projection. The radius settings and preprocessing are specific to their respective pipelines; the CSV schemas differ, so use the matching plot mode.
+Settings are at the top of each section of `src/main.py` (constants prefixed `RNN_` / `LARGE_` where names would clash). The rNN and kNN runs use `load_dataset(n, scale=True)` and `reduce_dimensions_pca` in `src/components/load_data.py` (pixels normalized to 0–1, with PCA for reduced dimensions), `build_graph_rnn` in `construct_graph.py`, and `run_pipeline_rnn` in `src/pipeline.py`. Marcus's pipeline uses unnormalized 0–255 pixels and random projection. The radius settings and preprocessing are specific to their respective pipelines; the CSV schemas differ, so use the matching plot mode.
 
 | Mode | Experiments |
 | --- | --- |
@@ -322,9 +336,31 @@ Settings are at the top of each section of `src/main.py` (constants prefixed `RN
 combinations already in its CSV when restarted, and records Louvain as `skipped: not enough memory`
 when the graph does not fit in memory (at 8.1M images on a 16 GB machine).
 
+## kNN and LSH kNN
+
+The kNN runs use the same setup as the rNN runs, with k in place of the radius, and can be run on
+their own without rerunning the rNN experiments:
+
+```bash
+python -m src.main knn                                  # results/knn_benchmark.csv
+python -m src.main knn_large                            # results/knn_large_benchmark.csv
+python -m src.plot knn                                  # results/knn_*.png
+python -m src.plot knn results/knn_large_benchmark.csv
+```
+
+| Mode | Experiments |
+| --- | --- |
+| `knn` | Same as `rnn`: 10,000 images, 784 features scaled to 0–1, Euclidean and cosine, Louvain and `spectral_lcc`. k sweep (10, 20, 50; exact and LSH), LSH AND/OR sweep (same hashes and tables as LSH rNN), scalability 5k–50k at k = 20. Spectral only up to 25k, as in the rNN runs |
+| `knn_large` | Same as `large` up to 250k images on the cached PCA-50 features, k = 20 (the rNN target degree). LSH hashes and tables tuned exactly as for LSH rNN at each n. Spectral only up to `KNN_LARGE_SPECTRAL_MAX_SAMPLES` (50k) |
+
+Exact kNN uses scikit-learn; LSH kNN uses Marcus's `knn_lsh` with the hashes, tables and bucket
+width (2 × radius) of the matching rNN configuration. For cosine, images are scaled to unit length
+first, so Euclidean LSH finds the cosine neighbors. Edge weights are 1 / (1 + distance), as for rNN.
+`edge_recall` is the fraction of the exact kNN edges found by LSH (`knn_large`: for 1,000 query images).
+
 ## Reproducibility
 
-Use the same hardware, software environment, dataset subsets and graph parameters across comparisons. Record CPU, available memory, operating system, dependency versions and the Git commit used for the reported results. Dependencies are currently unpinned; capture the installed versions inside the Docker container using:
+Use the same hardware, software environment, dataset subsets and graph parameters across comparisons. Record CPU, available memory, operating system, dependency versions and the Git commit used for the reported results. Python (3.11.11 in Docker) and all dependencies are pinned in the `Dockerfile` and `requirements.txt`. Capture the installed versions inside the Docker container using:
 
 ```bash
 python --version

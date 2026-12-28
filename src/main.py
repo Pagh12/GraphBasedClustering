@@ -11,12 +11,13 @@ import psutil
 import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 from sklearn.decomposition import PCA
+from sklearn.neighbors import NearestNeighbors
 
 from src.components.algorithms import spectral_largest_component
+from src.components.construct_graph import build_graph_rnn, chord
 from src.components.measurement import measure
-from src.components.rnn import (build_lsh_rnn_graph, build_rnn_graph, bucket_ids,
-                                hash_codes, prepare, random_table, tile_distances)
-from src.pipeline import evaluate_rnn, run_pipeline, run_pipeline_rnn
+from src.components.rnn import bucket_ids, hash_codes, prepare, random_table, tile_distances
+from src.pipeline import evaluate, run_pipeline, run_pipeline_rnn
 from src.plot import save_results
 
 
@@ -168,9 +169,10 @@ def main():
     print(f"Results saved to: {output_path}")
 
 
-# ==================== rNN and LSH rNN experiments (previously main_rnn.py) ====================
+# ==================== rNN and kNN experiments ====================
 
 RNN_RESULTS_FILE = "rnn_benchmark.csv"
+KNN_RESULTS_FILE = "knn_benchmark.csv"
 
 SEEDS = [42]
 RNN_ALGORITHMS = ["louvain", "spectral_lcc"]
@@ -181,25 +183,29 @@ N_FEATURES = 784
 RNN_N_CLUSTERS = 10
 
 RADII = {"euclidean": [5.5, 6.0, 6.5], "cosine": [0.15, 0.20, 0.25]}
+K_VALUES = [10, 20, 50]
 LSH_DEFAULT = {"euclidean": {"lsh_hashes": 4, "lsh_tables": 10},
                "cosine": {"lsh_hashes": 8, "lsh_tables": 10}}
 
 LSH_RADIUS = {"euclidean": 6.5, "cosine": 0.20}
+KNN_K = 20
 LSH_HASHES = {"euclidean": [2, 4, 8], "cosine": [4, 8, 16]}
 LSH_TABLES = [5, 10, 20]
 
 SAMPLE_SIZES = [5000, 10000, 25000, 50000]
 SPECTRAL_MAX_SAMPLES = None   # e.g. 25000 to run only Louvain above it
+KNN_SPECTRAL_MAX_SAMPLES = 25000
 
 
-def run_rnn_experiment(experiment, configs, all_results):
+def run_rnn_experiment(experiment, configs, all_results,
+                       results_file=RNN_RESULTS_FILE, spectral_max_samples=SPECTRAL_MAX_SAMPLES):
 
     for config in configs:
         for seed in SEEDS:
 
             n = config.get("n_samples", N_SAMPLES)
             algorithms = RNN_ALGORITHMS
-            if SPECTRAL_MAX_SAMPLES and n > SPECTRAL_MAX_SAMPLES:
+            if spectral_max_samples and n > spectral_max_samples:
                 algorithms = [a for a in RNN_ALGORITHMS if not a.startswith("spectral")]
 
             settings = {"n_samples": N_SAMPLES, "n_features": N_FEATURES, "n_clusters": RNN_N_CLUSTERS,
@@ -220,7 +226,7 @@ def run_rnn_experiment(experiment, configs, all_results):
                       + (f" recall={result['edge_recall']:.3f}" if "edge_recall" in result else ""))
 
             all_results.extend(results)
-            save_results(all_results, RNN_RESULTS_FILE)
+            save_results(all_results, results_file)
 
 
 def rnn_configs():
@@ -228,21 +234,33 @@ def rnn_configs():
             for m in RNN_METRICS for r in RADII[m]]
 
 
+def knn_configs():
+    return [{"graph_method": "knn", "k": k, "metric": m}
+            for m in RNN_METRICS for k in K_VALUES]
+
+
 def lsh_radius_configs():
     return [{"graph_method": "lsh_rnn", "radius": r, "metric": m, **LSH_DEFAULT[m]}
             for m in RNN_METRICS for r in RADII[m]]
 
 
-def lsh_and_or_configs():
-    return [{"graph_method": "lsh_rnn", "radius": LSH_RADIUS[m], "metric": m,
-             "lsh_hashes": k, "lsh_tables": L}
-            for m in RNN_METRICS for k in LSH_HASHES[m] for L in LSH_TABLES]
+def lsh_k_configs():
+    return [{"graph_method": "lsh_knn", "k": k, "radius": LSH_RADIUS[m], "metric": m, **LSH_DEFAULT[m]}
+            for m in RNN_METRICS for k in K_VALUES]
 
 
-def scalability_configs():
-    return [{"n_samples": n, "graph_method": method, "radius": LSH_RADIUS[m], "metric": m,
-             **(LSH_DEFAULT[m] if method == "lsh_rnn" else {})}
-            for n in SAMPLE_SIZES for m in RNN_METRICS for method in ("rnn", "lsh_rnn")]
+def lsh_and_or_configs(method="lsh_rnn"):
+    k = {"k": KNN_K} if method == "lsh_knn" else {}
+    return [{"graph_method": method, **k, "radius": LSH_RADIUS[m], "metric": m,
+             "lsh_hashes": h, "lsh_tables": L}
+            for m in RNN_METRICS for h in LSH_HASHES[m] for L in LSH_TABLES]
+
+
+def scalability_configs(methods=("rnn", "lsh_rnn")):
+    k = {"k": KNN_K} if "knn" in methods else {}
+    return [{"n_samples": n, "graph_method": method, **k, "radius": LSH_RADIUS[m], "metric": m,
+             **(LSH_DEFAULT[m] if method.startswith("lsh") else {})}
+            for n in SAMPLE_SIZES for m in RNN_METRICS for method in methods]
 
 
 def main_rnn():
@@ -257,10 +275,24 @@ def main_rnn():
     print(f"\nResults saved to: {save_results(all_results, RNN_RESULTS_FILE)}")
 
 
-# ==================== Large-scale rNN / LSH rNN on up to 8.1M images (previously main_large.py) ====================
+def main_knn():
+
+    all_results = []
+    settings = {"results_file": KNN_RESULTS_FILE, "spectral_max_samples": KNN_SPECTRAL_MAX_SAMPLES}
+
+    run_rnn_experiment("knn_k", knn_configs(), all_results, **settings)
+    run_rnn_experiment("lsh_knn_k", lsh_k_configs(), all_results, **settings)
+    run_rnn_experiment("lsh_knn_and_or", lsh_and_or_configs("lsh_knn"), all_results, **settings)
+    run_rnn_experiment("knn_sample_scalability", scalability_configs(("knn", "lsh_knn")), all_results, **settings)
+
+    print(f"\nResults saved to: {save_results(all_results, KNN_RESULTS_FILE)}")
+
+
+# ==================== Large-scale rNN and kNN on up to 8.1M images ====================
 
 LARGE_METRICS = ["euclidean", "cosine"]
 GRAPH_METHODS = ["rnn", "lsh_rnn"]
+KNN_METHODS = ["knn", "lsh_knn"]
 LARGE_ALGORITHMS = ["spectral_lcc", "louvain"]
 
 SMALL_SIZES = [50_000, 100_000, 250_000]
@@ -280,6 +312,8 @@ RAW_DIR = ROOT / "Data" / "Raw"
 FEATURES = ROOT / "Data" / "Processed" / f"mnist8m_pca{N_COMPONENTS}.npy"
 LABELS = ROOT / "Data" / "Processed" / "mnist8m_labels.npy"
 LARGE_RESULTS_FILE = "large_benchmark.csv"
+KNN_LARGE_RESULTS_FILE = "knn_large_benchmark.csv"
+KNN_LARGE_SPECTRAL_MAX_SAMPLES = 50_000   # a kNN graph is connected, so spectral uses all n points
 
 
 # -------------------- Data --------------------
@@ -405,9 +439,23 @@ def check_memory(n_edges):
         raise MemoryError(f"needs ~{needed / 2**30:.1f} GB, {available / 2**30:.1f} GB available")
 
 
+def knn_query_recall(graph, X, metric, k):
+    """Fraction of the true k nearest neighbors of N_QUERIES query points found by the graph."""
+    queries = np.sort(np.random.default_rng(SEED).choice(len(X), min(N_QUERIES, len(X)), replace=False))
+    Xp = prepare(X, metric)
+    _, neighbors = NearestNeighbors(n_neighbors=k + 1, algorithm="brute").fit(Xp).kneighbors(Xp[queries])
+    found = [np.count_nonzero(np.asarray(graph[q, [j for j in row if j != q][:k]].todense()))
+             for q, row in zip(queries, neighbors)]
+    return float(np.sum(found) / (len(queries) * k))
+
+
 # -------------------- Experiment --------------------
 
-def plan(metric, n):
+def plan(metric, n, knn=False):
+    if knn:
+        algorithms = [a for a in LARGE_ALGORITHMS if not (
+            a.startswith("spectral") and KNN_LARGE_SPECTRAL_MAX_SAMPLES and n > KNN_LARGE_SPECTRAL_MAX_SAMPLES)]
+        return {method: algorithms for method in KNN_METHODS} if n in SMALL_SIZES else {}
     if n in SMALL_SIZES:
         return {method: LARGE_ALGORITHMS for method in GRAPH_METHODS}
     todo = {}
@@ -417,10 +465,10 @@ def plan(metric, n):
     return todo
 
 
-def main_large():
+def main_large(knn=False):
     prepare_features()
 
-    path = ROOT / "results" / LARGE_RESULTS_FILE
+    path = ROOT / "results" / (KNN_LARGE_RESULTS_FILE if knn else LARGE_RESULTS_FILE)
     rows = list(csv.DictReader(path.open())) if path.exists() else []
     done = {(r["samples"], r["metric"], r["graph_method"], r["algorithm"]) for r in rows if r.get("step") == "cluster"}
     failed = {(r["metric"], r["graph_method"], r["algorithm"]) for r in rows
@@ -435,7 +483,7 @@ def main_large():
 
         todo = {method: [a for a in algorithms
                          if (str(n), metric, method, a) not in done and (metric, method, a) not in failed]
-                for method, algorithms in plan(metric, n).items()}
+                for method, algorithms in plan(metric, n, knn).items()}
         todo = {method: algorithms for method, algorithms in todo.items() if algorithms}
         if not todo:
             continue
@@ -443,23 +491,32 @@ def main_large():
         X, y = load_features(n)
         start = time.perf_counter()
         radius, near_a, near_b = estimate_radius(X, metric)
-        k, L = tune_lsh(X, radius, metric, near_a, near_b)
+        if knn:
+            # LSH kNN hashes the unit-length rows with Euclidean LSH (see build_graph_rnn).
+            k, L = tune_lsh(prepare(X, metric), chord(radius, metric), "euclidean", near_a, near_b)
+        else:
+            k, L = tune_lsh(X, radius, metric, near_a, near_b)
         print(f"\n=== {metric} n={n:,}: r={radius:.4f}, LSH k={k} L={L} "
               f"({time.perf_counter() - start:.0f}s)", flush=True)
 
         for m_index, (method, algorithms) in enumerate(todo.items()):
 
-            base = {"experiment": "large_scalability", "step": "cluster", "samples": n,
-                    "metric": metric, "graph_method": method, "dimensions": N_COMPONENTS,
-                    "target_degree": TARGET_DEGREE, "radius": radius, "seed": SEED, "weighted": True,
-                    "lsh_hashes": k if method == "lsh_rnn" else None,
-                    "lsh_tables": L if method == "lsh_rnn" else None}
+            is_lsh = method.startswith("lsh")
+            base = {"experiment": "knn_large_scalability" if knn else "large_scalability", "step": "cluster",
+                    "samples": n, "metric": metric, "graph_method": method, "dimensions": N_COMPONENTS,
+                    "target_degree": TARGET_DEGREE,
+                    **({"k": TARGET_DEGREE} if knn else {"radius": radius}),
+                    "seed": SEED, "weighted": True,
+                    "lsh_hashes": k if is_lsh else None,
+                    "lsh_tables": L if is_lsh else None}
 
-            if method == "rnn":
-                (graph, info), t, peak, _ = measure(build_rnn_graph, X, radius, metric)
+            (graph, info), t, peak, _ = measure(build_graph_rnn, X, method, k=TARGET_DEGREE, radius=radius,
+                                                weighted=True, metric=metric,
+                                                lsh_hashes=k, lsh_tables=L, seed=SEED)
+            if knn:
+                recall = knn_query_recall(graph, X, metric, TARGET_DEGREE)
             else:
-                (graph, info), t, peak, _ = measure(build_lsh_rnn_graph, X, radius, metric,
-                                                    n_hashes=k, n_tables=L, seed=SEED)
+                recall = float(np.mean(np.asarray(graph[near_a, near_b]).ravel() > 0))
             if m_index == len(todo) - 1:
                 X = None
 
@@ -468,7 +525,7 @@ def main_large():
                 "graph_time": t, "graph_peak_memory_mib": peak, "edges": graph.nnz // 2,
                 "average_degree": degrees.mean(), "isolated_fraction": np.mean(degrees == 0),
                 "connected_components": connected_components(graph, directed=False, return_labels=False),
-                "edge_recall": float(np.mean(np.asarray(graph[near_a, near_b]).ravel() > 0)),
+                "edge_recall": recall,
                 **info,
             })
             print(f"    {method}: graph {t:.0f}s, {graph.nnz // 2:,} edges, "
@@ -488,7 +545,7 @@ def main_large():
                         clusters, t, peak, _ = measure(louvain, upper, n_nodes)
                         del upper
                     row.update({"status": "ok", "clustering_time": t,
-                                "clustering_peak_memory_mib": peak, **evaluate_rnn(y, clusters)})
+                                "clustering_peak_memory_mib": peak, **evaluate(y, clusters)})
                     print(f"    {method} + {algorithm}: {t:.0f}s, AMI {row['ami']:.3f}", flush=True)
                 except MemoryError as error:
                     row["status"] = f"skipped: not enough memory: {error}"
@@ -499,7 +556,7 @@ def main_large():
                     print(f"    {method} + {algorithm}: {row['status']}", flush=True)
 
                 rows.append(row)
-                save_results(rows, LARGE_RESULTS_FILE)
+                save_results(rows, path.name)
 
             graph = None
             gc.collect()
@@ -511,4 +568,5 @@ def main_large():
 if __name__ == "__main__":
     import sys
     mode = sys.argv[1] if len(sys.argv) > 1 else "benchmark"
-    {"benchmark": main, "rnn": main_rnn, "large": main_large}[mode]()
+    {"benchmark": main, "rnn": main_rnn, "large": main_large,
+     "knn": main_knn, "knn_large": lambda: main_large(knn=True)}[mode]()

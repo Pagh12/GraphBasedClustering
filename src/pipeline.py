@@ -6,9 +6,8 @@ from sklearn.metrics import adjusted_mutual_info_score
 from sklearn.metrics import adjusted_rand_score
 from sklearn.metrics import normalized_mutual_info_score
 
-from src.components.load_data import load_dataset, reduce_dimensions
-from src.components.load_data import load_dataset_rnn, reduce_dimensions_rnn
-from src.components.construct_graph import build_graph, build_graph_rnn
+from src.components.load_data import load_dataset, reduce_dimensions, reduce_dimensions_pca
+from src.components.construct_graph import build_graph, build_graph_rnn, build_knn_graph_metric
 from src.components.rnn import build_rnn_graph
 from src.components.algorithms import cluster_graph
 from src.components.measurement import measure
@@ -23,6 +22,7 @@ def evaluate(y, clusters):
     return {
         "ari": adjusted_rand_score(y, clusters),
         "nmi": normalized_mutual_info_score(y, clusters),
+        "ami": adjusted_mutual_info_score(y, clusters),
         "clusters_found": len(cluster_sizes),
         "largest_cluster": int(cluster_sizes.max()),
         "smallest_cluster": int(cluster_sizes.min()),
@@ -141,27 +141,10 @@ def run_pipeline(
     return results
 
 
-# ==================== rNN and LSH rNN pipeline (previously pipeline_rnn.py) ====================
+# ==================== rNN and kNN pipeline ====================
 
 RADIUS_METHODS = ("rnn", "lsh_rnn")
-
-
-def evaluate_rnn(y, clusters):
-
-    _, cluster_sizes = np.unique(
-        clusters, return_counts=True
-    )
-
-    return {
-        "ari": adjusted_rand_score(y, clusters),
-        "nmi": normalized_mutual_info_score(y, clusters),
-        "ami": adjusted_mutual_info_score(y, clusters),
-        "clusters_found": len(cluster_sizes),
-        "largest_cluster": int(cluster_sizes.max()),
-        "smallest_cluster": int(cluster_sizes.min()),
-        "singleton_clusters": int(np.sum(cluster_sizes == 1)),
-        "largest_cluster_fraction": cluster_sizes.max() / len(y)
-    }
+LSH_METHODS = ("lsh_rnn", "lsh_knn")
 
 
 # -------------------- LSH edge recall --------------------
@@ -169,13 +152,16 @@ def evaluate_rnn(y, clusters):
 _exact_cache = {}
 
 
-def edge_recall(graph, X, radius, metric, data_key):
-    """Fraction of the exact rNN edges found by the LSH graph."""
-    key = (data_key, metric, radius)
+def edge_recall(graph, X, method, k, radius, metric, data_key):
+    """Fraction of the exact rNN or kNN edges found by the LSH graph."""
+    key = (data_key, metric, method, k if method == "lsh_knn" else radius)
 
     if key not in _exact_cache:
         _exact_cache.clear()
-        exact, _ = build_rnn_graph(X, radius, metric, weighted=False)
+        if method == "lsh_knn":
+            exact, _ = build_knn_graph_metric(X, k, metric, weighted=False)
+        else:
+            exact, _ = build_rnn_graph(X, radius, metric, weighted=False)
         _exact_cache[key] = triu(exact, k=1).tocsr()
 
     exact = _exact_cache[key]
@@ -199,14 +185,14 @@ def run_pipeline_rnn(
 ):
     is_radius_graph = graph_method in RADIUS_METHODS
 
-    # 1. Load dataset
-    X, y = load_dataset_rnn(n_samples)
+    # 1. Load dataset with pixels scaled to [0, 1]
+    X, y = load_dataset(n_samples, scale=True)
 
     # 2. Reduce dimensionality using PCA
     if n_features != X.shape[1]:
 
         X, pca_time, pca_peak, pca_extra = measure(
-            reduce_dimensions_rnn,
+            reduce_dimensions_pca,
             X,
             n_features
         )
@@ -231,11 +217,6 @@ def run_pipeline_rnn(
         seed=seed
     )
 
-    if graph.nnz == 0 and not is_radius_graph:
-        raise ValueError(
-            "Graph has no edges. Increase the radius or k."
-        )
-
     # Structural graph statistics
     degrees = np.asarray(graph.getnnz(axis=1)).ravel()
 
@@ -253,24 +234,21 @@ def run_pipeline_rnn(
         )
     }
 
-    radius_stats = {}
+    metric_stats = {
+        "metric": metric,
+        "isolated_fraction": float(np.mean(degrees == 0)),
+        **graph_info
+    }
 
-    if is_radius_graph:
-        radius_stats = {
-            "metric": metric,
-            "isolated_fraction": float(np.mean(degrees == 0)),
-            **graph_info
-        }
+    if graph_method in LSH_METHODS:
+        metric_stats["lsh_hashes"] = lsh_hashes
+        metric_stats["lsh_tables"] = lsh_tables
 
-        if graph_method == "lsh_rnn":
-            radius_stats["lsh_hashes"] = lsh_hashes
-            radius_stats["lsh_tables"] = lsh_tables
-
-            if compute_recall:
-                radius_stats["edge_recall"] = edge_recall(
-                    graph, X, radius, metric,
-                    data_key=(n_samples, X.shape[1])
-                )
+        if compute_recall:
+            metric_stats["edge_recall"] = edge_recall(
+                graph, X, graph_method, k, radius, metric,
+                data_key=(n_samples, X.shape[1])
+            )
 
     # 4. Run selected clustering algorithms
     results = []
@@ -300,7 +278,7 @@ def run_pipeline_rnn(
 
             # Graph statistics
             **graph_stats,
-            **radius_stats,
+            **metric_stats,
         }
 
         if graph.nnz == 0:
@@ -308,15 +286,12 @@ def run_pipeline_rnn(
             results.append(result)
             continue
 
-        if is_radius_graph:
-            try:
-                outcome = measure(cluster_graph, graph, algorithm, n_clusters, seed)
-            except Exception as error:
-                result["status"] = f"error: {error}"
-                results.append(result)
-                continue
-        else:
+        try:
             outcome = measure(cluster_graph, graph, algorithm, n_clusters, seed)
+        except Exception as error:
+            result["status"] = f"error: {error}"
+            results.append(result)
+            continue
 
         clusters, clustering_time, clustering_peak, clustering_extra = outcome
 
@@ -326,7 +301,7 @@ def run_pipeline_rnn(
             "clustering_time": clustering_time,
             "clustering_peak_memory_mib": clustering_peak,
             "clustering_extra_memory_mib": clustering_extra,
-            **evaluate_rnn(y, clusters)
+            **evaluate(y, clusters)
         })
 
         # 6. Collect results
