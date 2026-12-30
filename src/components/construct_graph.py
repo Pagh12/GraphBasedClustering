@@ -1,5 +1,4 @@
 from collections import defaultdict
-from math import isfinite
 
 import numpy as np
 from scipy.sparse import csr_matrix
@@ -8,25 +7,14 @@ from sklearn.neighbors import NearestNeighbors
 from src.components.rnn import build_lsh_rnn_graph, build_rnn_graph, prepare
 
 
-# -------------------- Edge weights --------------------
-
-def gaussian_weights(distances):
-    """Convert distances into similarities with the Gaussian kernel."""
-    # Dividing by the median keeps the weights from all becoming 0.
-    return np.exp(-(distances / np.median(distances)) ** 2)
-
-
 # -------------------- 1. kNN --------------------
 
-def knn_lsh(X, k, distance="euclidean",
-            n_tables=40,          # OR: share a bucket in at least one table
-            n_hashes=12,          # AND: agree on all hash values within a table
-            bucket_width=5100.0,  # Width of the segments on each random line
+def knn_lsh(X, k,
+            n_tables,      # OR: share a bucket in at least one table
+            n_hashes,      # AND: agree on all hash values within a table
+            bucket_width,  # Width of the segments on each random line
             seed=42):
     """Find (up to) k approximate nearest neighbors of every point using LSH."""
-    if distance != "euclidean":
-        raise ValueError(f"Unknown distance measure: {distance}")
-
     rng = np.random.default_rng(seed)
 
     # Hash every point into one bucket per table.
@@ -59,24 +47,6 @@ def knn_lsh(X, k, distance="euclidean",
         distances.extend(d[nearest])
 
     return rows, columns, np.array(distances)
-
-
-def build_knn_graph(X, k, weighted=False, distance="euclidean"):
-    """Connect k approximate nearest neighbors found with LSH."""
-    if not 1 <= k < len(X):
-        raise ValueError("k must be between 1 and n_samples - 1")
-
-    rows, columns, distances = knn_lsh(X, k, distance)
-
-    if weighted:
-        weights = gaussian_weights(distances)
-    else:
-        weights = np.ones(len(distances))
-
-    adjacency = csr_matrix((weights, (rows, columns)), shape=(len(X), len(X)))
-
-    # Union: either vertex can select the other.
-    return adjacency.maximum(adjacency.T)
 
 
 def chord(radius, metric):
@@ -126,44 +96,7 @@ def build_knn_graph_metric(
     return adjacency.maximum(adjacency.T), info
 
 
-# -------------------- 2. Radius-based graph --------------------
-
-def build_radius_graph(X, radius, weighted=False):
-    """Connect every pair of distinct points within the radius."""
-    if not isfinite(radius) or radius <= 0:
-        raise ValueError("radius must be positive and finite")
-
-    model = NearestNeighbors(
-        radius=radius,
-        algorithm="brute",
-        metric="euclidean"
-    )
-    model.fit(X)
-
-    # Omit the query matrix so each point excludes itself.
-    if weighted:
-        adjacency = model.radius_neighbors_graph(mode="distance")
-        adjacency.data = gaussian_weights(adjacency.data)
-    else:
-        adjacency = model.radius_neighbors_graph(mode="connectivity")
-
-    return adjacency.maximum(adjacency.T)
-
-
-# -------------------- 3. Graph selection --------------------
-
-def build_graph(X, method="knn", k=10, radius=1275.0, weighted=False,
-                distance="euclidean"):
-    """Select a graph-construction method."""
-    if method == "knn":
-        return build_knn_graph(X, k, weighted, distance)
-
-    elif method == "rnn":
-        return build_radius_graph(X, radius, weighted)
-
-    else:
-        raise ValueError(f"Unknown graph method: {method}")
-
+# -------------------- 2. Graph selection --------------------
 
 def build_graph_rnn(
     X, method="knn", k=10, radius=5.0, weighted=False,

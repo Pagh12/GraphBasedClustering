@@ -6,8 +6,8 @@ from sklearn.metrics import adjusted_mutual_info_score
 from sklearn.metrics import adjusted_rand_score
 from sklearn.metrics import normalized_mutual_info_score
 
-from src.components.load_data import load_dataset, reduce_dimensions, reduce_dimensions_pca
-from src.components.construct_graph import build_graph, build_graph_rnn, build_knn_graph_metric
+from src.components.load_data import load_dataset, reduce_dimensions_pca
+from src.components.construct_graph import build_graph_rnn, build_knn_graph_metric
 from src.components.rnn import build_rnn_graph
 from src.components.algorithms import cluster_graph
 from src.components.measurement import measure
@@ -29,116 +29,6 @@ def evaluate(y, clusters):
         "singleton_clusters": int(np.sum(cluster_sizes == 1)),
         "largest_cluster_fraction": cluster_sizes.max() / len(y)
     }
-
-
-def run_pipeline(
-    n_samples, k, n_clusters, algorithms,
-    weighted=True, seed=42,
-    graph_method="knn", radius=1275.0,
-    n_features=784
-):
-
-    # 1. Load dataset
-    X, y = load_dataset(n_samples)
-
-    # 2. Reduce dimensionality using random projection
-    if n_features != X.shape[1]:
-
-        X, reduction_time, reduction_peak, reduction_extra = measure(
-            reduce_dimensions,
-            X,
-            n_features
-        )
-
-    else:
-        reduction_time = 0.0
-        reduction_peak = None
-        reduction_extra = 0.0
-
-    # 3. Construct shared graph
-    graph, graph_time, graph_peak, graph_extra = measure(
-        build_graph,
-        X,
-        method=graph_method,
-        k=k,
-        radius=radius,
-        weighted=weighted
-    )
-
-    if graph.nnz == 0:
-        raise ValueError(
-            "Graph has no edges. Increase the radius or k."
-        )
-
-    # Structural graph statistics
-    degrees = np.asarray(graph.getnnz(axis=1)).ravel()
-
-    graph_stats = {
-        "vertices": graph.shape[0],
-        "edges": graph.nnz // 2,
-        "average_degree": float(degrees.mean()),
-        "isolated_vertices": int(np.sum(degrees == 0)),
-        "connected_components": int(
-            connected_components(
-                graph,
-                directed=False,
-                return_labels=False
-            )
-        )
-    }
-
-    # 4. Run selected clustering algorithms
-    results = []
-
-    for algorithm in algorithms:
-
-        clusters, clustering_time, clustering_peak, clustering_extra = measure(
-            cluster_graph,
-            graph,
-            algorithm,
-            n_clusters,
-            seed
-        )
-
-        # 5. Evaluate clustering quality
-        scores = evaluate(y, clusters)
-
-        # 6. Collect results
-        result = {
-            "graph_method": graph_method,
-            "algorithm": algorithm,
-            "samples": len(X),
-            "dimensions": X.shape[1],
-            "k": k if graph_method != "rnn" else None,
-            "radius": radius if graph_method == "rnn" else None,
-            "weighted": weighted,
-            "seed": seed,
-
-            # Runtime
-            "reduction_time": reduction_time,
-            "graph_time": graph_time,
-            "clustering_time": clustering_time,
-
-            # Memory usage (MiB)
-            "reduction_peak_memory_mib": reduction_peak,
-            "reduction_extra_memory_mib": reduction_extra,
-
-            "graph_peak_memory_mib": graph_peak,
-            "graph_extra_memory_mib": graph_extra,
-
-            "clustering_peak_memory_mib": clustering_peak,
-            "clustering_extra_memory_mib": clustering_extra,
-
-            # Graph statistics
-            **graph_stats,
-
-            # Evaluation metrics
-            **scores
-        }
-
-        results.append(result)
-
-    return results
 
 
 # ==================== rNN and kNN pipeline ====================
@@ -186,7 +76,7 @@ def run_pipeline_rnn(
     is_radius_graph = graph_method in RADIUS_METHODS
 
     # 1. Load dataset with pixels scaled to [0, 1]
-    X, y = load_dataset(n_samples, scale=True)
+    X, y = load_dataset(n_samples)
 
     # 2. Reduce dimensionality using PCA
     if n_features != X.shape[1]:

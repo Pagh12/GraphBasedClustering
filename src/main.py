@@ -17,156 +17,8 @@ from src.components.algorithms import spectral_largest_component
 from src.components.construct_graph import build_graph_rnn, chord
 from src.components.measurement import measure
 from src.components.rnn import bucket_ids, hash_codes, prepare, random_table, tile_distances
-from src.pipeline import evaluate, run_pipeline, run_pipeline_rnn
+from src.pipeline import evaluate, run_pipeline_rnn
 from src.plot import save_results
-
-
-def run_experiment(
-    experiment,
-    n_samples,
-    n_features,
-    graph_config,
-    weighted,
-    algorithms,
-    seeds,
-    all_results
-):
-
-    for seed in seeds:
-
-        print(
-            f"\n--- {experiment} | "
-            f"{n_samples} samples | "
-            f"{n_features} features | "
-            f"{graph_config['graph_method']} | "
-            f"weighted={weighted} | "
-            f"seed={seed} ---"
-        )
-
-        results = run_pipeline(
-            n_samples=n_samples,
-            n_features=n_features,
-            n_clusters=10,
-            weighted=weighted,
-            seed=seed,
-            algorithms=algorithms,
-            **graph_config
-        )
-
-        for result in results:
-
-            result["experiment"] = experiment
-
-            print(f"\n{result['algorithm']}")
-
-            for name, value in result.items():
-                print(f"{name}: {value}")
-
-        all_results.extend(results)
-
-        # Save progress after each completed pipeline
-        save_results(all_results)
-
-
-def main():
-
-    all_results = []
-
-    seeds = [42, 43, 44]
-
-    sample_sizes = [1000, 5000, 10000, 25000]
-
-    feature_sizes = [50, 200, 400, 784]
-
-    graph_configs = [
-        {
-            "graph_method": "knn",
-            "k": 20,
-            "radius": None
-        },
-        {
-            "graph_method": "rnn",
-            "k": None,
-            "radius": 1785.0
-        }
-    ]
-
-    algorithms = [
-        "spectral",
-        "louvain"
-    ]
-
-    knn_config = graph_configs[0]
-
-    # Enable or disable individual experiments
-    run_sample_scalability = True
-    run_dimension_scalability = True
-    run_weight_comparison = True
-
-    # -------------------- Experiment 1 --------------------
-    # Sample size scalability
-    # Fixed dimensionality, varying number of samples
-
-    if run_sample_scalability:
-
-        for n_samples in sample_sizes:
-
-            for graph_config in graph_configs:
-
-                run_experiment(
-                    experiment="sample_scalability",
-                    n_samples=n_samples,
-                    n_features=784,
-                    graph_config=graph_config,
-                    weighted=True,
-                    algorithms=algorithms,
-                    seeds=seeds,
-                    all_results=all_results
-                )
-
-    # -------------------- Experiment 2 --------------------
-    # Dimensionality scalability
-    # Fixed number of samples, varying dimensionality
-
-    if run_dimension_scalability:
-
-        for n_features in feature_sizes:
-
-            run_experiment(
-                experiment="dimension_scalability",
-                n_samples=5000,
-                n_features=n_features,
-                graph_config=knn_config,
-                weighted=True,
-                algorithms=algorithms,
-                seeds=seeds,
-                all_results=all_results
-            )
-
-    # -------------------- Experiment 3 --------------------
-    # Weighted vs. unweighted graphs
-
-    if run_weight_comparison:
-
-        for weighted in [False, True]:
-
-            run_experiment(
-                experiment="weight_comparison",
-                n_samples=5000,
-                n_features=784,
-                graph_config=knn_config,
-                weighted=weighted,
-                algorithms=algorithms,
-                seeds=seeds,
-                all_results=all_results
-            )
-
-    # -------------------- Save results --------------------
-
-    output_path = save_results(all_results)
-
-    print(f"\nTotal results: {len(all_results)}")
-    print(f"Results saved to: {output_path}")
 
 
 # ==================== rNN and kNN experiments ====================
@@ -314,6 +166,7 @@ LABELS = ROOT / "Data" / "Processed" / "mnist8m_labels.npy"
 LARGE_RESULTS_FILE = "large_benchmark.csv"
 KNN_LARGE_RESULTS_FILE = "knn_large_benchmark.csv"
 KNN_LARGE_SPECTRAL_MAX_SAMPLES = 50_000   # a kNN graph is connected, so spectral uses all n points
+KNN_LARGE_SPECTRAL_METHODS = ["knn"]       # spectral on LSH kNN at 50k did not finish in 18 hours
 
 
 # -------------------- Data --------------------
@@ -453,9 +306,11 @@ def knn_query_recall(graph, X, metric, k):
 
 def plan(metric, n, knn=False):
     if knn:
-        algorithms = [a for a in LARGE_ALGORITHMS if not (
-            a.startswith("spectral") and KNN_LARGE_SPECTRAL_MAX_SAMPLES and n > KNN_LARGE_SPECTRAL_MAX_SAMPLES)]
-        return {method: algorithms for method in KNN_METHODS} if n in SMALL_SIZES else {}
+        if n not in SMALL_SIZES:
+            return {}
+        return {method: [a for a in LARGE_ALGORITHMS if not (a.startswith("spectral") and (
+                    method not in KNN_LARGE_SPECTRAL_METHODS or n > KNN_LARGE_SPECTRAL_MAX_SAMPLES))]
+                for method in KNN_METHODS}
     if n in SMALL_SIZES:
         return {method: LARGE_ALGORITHMS for method in GRAPH_METHODS}
     todo = {}
@@ -567,6 +422,7 @@ def main_large(knn=False):
 
 if __name__ == "__main__":
     import sys
-    mode = sys.argv[1] if len(sys.argv) > 1 else "benchmark"
-    {"benchmark": main, "rnn": main_rnn, "large": main_large,
-     "knn": main_knn, "knn_large": lambda: main_large(knn=True)}[mode]()
+    modes = {"rnn": main_rnn, "large": main_large, "knn": main_knn, "knn_large": lambda: main_large(knn=True)}
+    if len(sys.argv) < 2 or sys.argv[1] not in modes:
+        sys.exit(f"usage: python -m src.main {{{'|'.join(modes)}}}")
+    modes[sys.argv[1]]()

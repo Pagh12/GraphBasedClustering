@@ -10,6 +10,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
+import matplotlib.ticker
 import sys
 
 
@@ -19,7 +20,7 @@ RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
 
 # -------------------- Save results --------------------
 
-def save_results(results, filename="benchmark.csv"):
+def save_results(results, filename):
 
     if not results:
         raise ValueError("No experiment results to save")
@@ -40,360 +41,6 @@ def save_results(results, filename="benchmark.csv"):
         writer.writerows(results)
 
     return path
-
-
-# -------------------- Graph labels --------------------
-
-def graph_label(row):
-
-    method = row["graph_method"]
-
-    if method == "rnn":
-        return f"rNN (r={row['radius']})"
-
-    return f"kNN (k={row['k']})"
-
-
-# -------------------- Experiment settings --------------------
-
-def experiment_settings(experiment):
-
-    if experiment == "sample_scalability":
-        return "samples", "Number of samples"
-
-    if experiment == "dimension_scalability":
-        return "dimensions", "Number of features"
-
-    if experiment == "weight_comparison":
-        return "weighted", "Graph weighting"
-
-    raise ValueError(f"Unknown experiment: {experiment}")
-
-
-def x_value(row, x_key):
-
-    if x_key == "weighted":
-        return int(row[x_key].lower() == "true")
-
-    return int(row[x_key])
-
-
-def configure_axis(ax, x_key, x_label):
-
-    ax.set_xlabel(x_label)
-    ax.grid(alpha=0.25)
-
-    if x_key == "weighted":
-
-        ax.set_xticks([0, 1])
-
-        ax.set_xticklabels([
-            "Unweighted",
-            "Weighted"
-        ])
-
-
-# -------------------- Calculate statistics --------------------
-
-def calculate_statistics(
-    rows,
-    metric,
-    x_key,
-    graph_only=False
-):
-
-    grouped = defaultdict(list)
-
-    for row in rows:
-
-        if row.get(metric) in (None, ""):
-            continue
-
-        grouped[x_value(row, x_key)].append(row)
-
-    x_values = []
-    averages = []
-    deviations = []
-
-    for x, group in sorted(grouped.items()):
-
-        # Graph measurements are shared by all algorithms.
-        # Count each seed only once.
-        if graph_only:
-
-            unique = {}
-
-            for row in group:
-
-                unique[row["seed"]] = row
-
-            group = list(unique.values())
-
-        values = [
-            float(row[metric])
-            for row in group
-        ]
-
-        x_values.append(x)
-
-        averages.append(mean(values))
-
-        deviations.append(
-            stdev(values) if len(values) > 1 else 0
-        )
-
-    return x_values, averages, deviations
-
-
-# -------------------- Plot a series --------------------
-
-def plot_series(
-    ax,
-    rows,
-    metric,
-    x_key,
-    label,
-    graph_only=False
-):
-
-    x, averages, deviations = calculate_statistics(
-        rows,
-        metric,
-        x_key,
-        graph_only
-    )
-
-    if not x:
-        return
-
-    ax.errorbar(
-        x,
-        averages,
-        yerr=deviations,
-        marker="o",
-        capsize=3,
-        label=label
-    )
-
-
-# -------------------- Clustering performance --------------------
-
-def plot_clustering_results(
-    rows,
-    experiment,
-    x_key,
-    x_label
-):
-
-    output_paths = []
-
-    graph_groups = defaultdict(list)
-
-    for row in rows:
-
-        graph_groups[graph_label(row)].append(row)
-
-    metrics = [
-        ("ari", "Adjusted Rand Index"),
-        ("nmi", "Normalized Mutual Information"),
-        ("clustering_time", "Clustering Runtime (s)"),
-        (
-            "clustering_peak_memory_mib",
-            "Clustering Peak Memory (MiB)"
-        )
-    ]
-
-    for graph, graph_rows in graph_groups.items():
-
-        fig, axes = plt.subplots(
-            2, 2,
-            figsize=(13, 9),
-            constrained_layout=True
-        )
-
-        fig.suptitle(
-            f"{experiment.replace('_', ' ').title()} | {graph}",
-            fontsize=16
-        )
-
-        algorithms = list(dict.fromkeys(
-            row["algorithm"]
-            for row in graph_rows
-        ))
-
-        for ax, (metric, title) in zip(
-            axes.flat, metrics
-        ):
-
-            for algorithm in algorithms:
-
-                algorithm_rows = [
-                    row for row in graph_rows
-                    if row["algorithm"] == algorithm
-                ]
-
-                plot_series(
-                    ax,
-                    algorithm_rows,
-                    metric,
-                    x_key,
-                    algorithm
-                )
-
-            ax.set_title(title)
-
-            configure_axis(ax, x_key, x_label)
-
-            ax.legend()
-
-        safe_graph = re.sub(
-            r"[^a-zA-Z0-9]+",
-            "_",
-            graph
-        ).strip("_").lower()
-
-        output_path = RESULTS_DIR / (
-            f"{experiment}_{safe_graph}_clustering.png"
-        )
-
-        fig.savefig(output_path, dpi=200)
-
-        plt.close(fig)
-
-        output_paths.append(output_path)
-
-    return output_paths
-
-
-# -------------------- Graph construction performance --------------------
-
-def plot_graph_results(
-    rows,
-    experiment,
-    x_key,
-    x_label
-):
-
-    fig, axes = plt.subplots(
-        2, 2,
-        figsize=(13, 9),
-        constrained_layout=True
-    )
-
-    fig.suptitle(
-        f"{experiment.replace('_', ' ').title()} | Graph Construction",
-        fontsize=16
-    )
-
-    metrics = [
-        ("graph_time", "Graph Construction Runtime (s)"),
-        (
-            "graph_peak_memory_mib",
-            "Graph Construction Peak Memory (MiB)"
-        ),
-        ("average_degree", "Average Graph Degree"),
-        ("reduction_time", "Dimensionality Reduction Runtime (s)")
-    ]
-
-    graphs = list(dict.fromkeys(
-        graph_label(row)
-        for row in rows
-    ))
-
-    for ax, (metric, title) in zip(
-        axes.flat, metrics
-    ):
-
-        for graph in graphs:
-
-            graph_rows = [
-                row for row in rows
-                if graph_label(row) == graph
-            ]
-
-            plot_series(
-                ax,
-                graph_rows,
-                metric,
-                x_key,
-                graph,
-                graph_only=True
-            )
-
-        ax.set_title(title)
-
-        configure_axis(ax, x_key, x_label)
-
-        ax.legend()
-
-    output_path = RESULTS_DIR / (
-        f"{experiment}_graph_construction.png"
-    )
-
-    fig.savefig(output_path, dpi=200)
-
-    plt.close(fig)
-
-    return output_path
-
-
-# -------------------- Generate all plots --------------------
-
-def plot_results(csv_path=None):
-
-    csv_path = (
-        Path(csv_path)
-        if csv_path
-        else RESULTS_DIR / "benchmark.csv"
-    )
-
-    with csv_path.open(newline="") as file:
-
-        rows = list(csv.DictReader(file))
-
-    if not rows:
-
-        raise ValueError("The CSV contains no results")
-
-    if "experiment" not in rows[0]:
-
-        raise ValueError(
-            "Run the updated main.py before generating plots"
-        )
-
-    experiments = defaultdict(list)
-
-    for row in rows:
-
-        experiments[row["experiment"]].append(row)
-
-    output_paths = []
-
-    for experiment, group in experiments.items():
-
-        x_key, x_label = experiment_settings(
-            experiment
-        )
-
-        clustering_paths = plot_clustering_results(
-            group,
-            experiment,
-            x_key,
-            x_label
-        )
-
-        output_paths.extend(clustering_paths)
-
-        graph_path = plot_graph_results(
-            group,
-            experiment,
-            x_key,
-            x_label
-        )
-
-        output_paths.append(graph_path)
-
-    return output_paths
 
 
 # ==================== rNN and kNN plots ====================
@@ -502,6 +149,89 @@ def plot_experiments(csv_path, plots=PLOTS, prefix="rnn"):
                         f"{stem}_graph.png")
 
 
+# ==================== Report figures ====================
+
+GRAPH_STYLE = {"rnn": ("#257de0", "-"), "lsh_rnn": ("#257de0", "--"),
+               "knn": ("#f47230", "-"), "lsh_knn": ("#f47230", "--")}
+
+
+def read_rows(name, **match):
+    rows = [r for r in csv.DictReader(open(RESULTS_DIR / name)) if r.get("step", "cluster") == "cluster"]
+    return [r for r in rows if all(r.get(k) == v for k, v in match.items())]
+
+
+def series(rows, x, y):
+    points = sorted((number(r[x]), number(r[y])) for r in rows if number(r.get(y)) is not None)
+    return [p[0] for p in points], [p[1] for p in points]
+
+
+def size_ticks(ax, sizes):
+    ax.set_xscale("log")
+    ax.set_xticks(sizes, [f"{n / 1e6:g}M" if n >= 1e6 else f"{n / 1e3:g}k" for n in sizes])
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+
+
+def style_axis(ax, title, xlabel, ylabel):
+    ax.set_title(title, fontsize=9)
+    ax.set_xlabel(xlabel, fontsize=8)
+    ax.set_ylabel(ylabel, fontsize=8)
+    ax.tick_params(labelsize=7)
+    ax.grid(alpha=0.25)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+
+
+def plot_report(metric="euclidean"):
+    """Two compact figures for the report, from the large and small benchmark CSVs."""
+    large = read_rows("large_benchmark.csv", metric=metric, algorithm="louvain") + \
+        read_rows("knn_large_benchmark.csv", metric=metric, algorithm="louvain")
+
+    fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.4), constrained_layout=True)
+    for method, (color, line) in GRAPH_STYLE.items():
+        rows = [r for r in large if r["graph_method"] == method]
+        axes[0].plot(*series(rows, "samples", "graph_time"), line, color=color, marker="o", ms=4, lw=1.5,
+                     label=NAMES[method])
+        axes[1].plot(*series(rows, "samples", "ami"), line, color=color, marker="o", ms=4, lw=1.5)
+    for ax in axes:
+        size_ticks(ax, [50_000, 250_000, 1_000_000, 8_100_000])
+    axes[0].set_yscale("log")
+    style_axis(axes[0], "Graph construction", "images (n)", "time (s)")
+    style_axis(axes[1], "Quality with Louvain", "images (n)", "AMI")
+    fig.legend(loc="outside right center", fontsize=7, frameon=False)
+    fig.savefig(RESULTS_DIR / f"report_scalability_{metric}.png", dpi=300)
+    plt.close(fig)
+
+    lsh = read_rows("rnn_benchmark.csv", experiment="lsh_and_or", algorithm="louvain") + \
+        read_rows("knn_benchmark.csv", experiment="lsh_knn_and_or", algorithm="louvain")
+    small = [r for r in read_rows("rnn_benchmark.csv", experiment="sample_scalability", metric=metric) +
+             read_rows("knn_benchmark.csv", experiment="knn_sample_scalability", metric=metric)
+             if r["graph_method"] in ("rnn", "knn")]
+
+    fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.4), constrained_layout=True)
+    for method in ("lsh_rnn", "lsh_knn"):
+        for m, marker in (("euclidean", "o"), ("cosine", "^")):
+            rows = [r for r in lsh if r["graph_method"] == method and r["metric"] == m]
+            axes[0].scatter([number(r["edge_recall"]) for r in rows], [number(r["ami"]) for r in rows],
+                            color=GRAPH_STYLE[method][0], marker=marker, s=18,
+                            label=f"{NAMES[method]}, {m}")
+    for method in ("rnn", "knn"):
+        color = GRAPH_STYLE[method][0]
+        for algorithm, line in (("louvain", "-"), ("spectral_lcc", ":")):
+            rows = [r for r in small if r["graph_method"] == method and r["algorithm"] == algorithm]
+            axes[1].plot(*series(rows, "samples", "clustering_time"), line, color=color, marker="o", ms=4, lw=1.5,
+                         label=f"{NAMES[method]}, {NAMES[algorithm]}")
+    size_ticks(axes[1], [5_000, 10_000, 25_000, 50_000])
+    axes[1].set_yscale("log")
+    style_axis(axes[0], "LSH recall and quality (n = 10,000)", "edge recall", "AMI (Louvain)")
+    style_axis(axes[1], f"Clustering time ({metric})", "images (n)", "time (s)")
+    axes[0].legend(fontsize=6, frameon=False, loc="lower right")
+    axes[1].legend(fontsize=6, frameon=False, loc="upper left")
+    fig.savefig(RESULTS_DIR / "report_lsh_and_clustering.png", dpi=300)
+    plt.close(fig)
+
+    print(f"Report figures saved in: {RESULTS_DIR}")
+
+
 # -------------------- Run plotting --------------------
 
 if __name__ == "__main__":
@@ -513,8 +243,8 @@ if __name__ == "__main__":
         plot_experiments(sys.argv[2] if len(sys.argv) > 2 else RESULTS_DIR / "knn_benchmark.csv",
                          KNN_PLOTS, "knn")
 
+    elif len(sys.argv) > 1 and sys.argv[1] == "report":
+        plot_report()
+
     else:
-
-        for plot_path in plot_results():
-
-            print(f"Plot saved to: {plot_path}")
+        sys.exit("usage: python -m src.plot {rnn|knn} [results.csv] | report")

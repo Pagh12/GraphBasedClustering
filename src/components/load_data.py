@@ -8,18 +8,6 @@ from sklearn.decomposition import PCA
 DATA_DIR = Path(__file__).resolve().parents[2] / "Data" / "Raw"
 
 
-def reduce_dimensions(X, n_features=784):
-    """Reduce the number of features with random projection."""
-    if n_features == X.shape[1]:
-        return X
-
-    # Project onto random directions, scaled so distances stay about the same.
-    rng = np.random.default_rng(0)
-    directions = rng.normal(size=(X.shape[1], n_features)) / np.sqrt(n_features)
-
-    return X @ directions.astype(np.float32)
-
-
 def reduce_dimensions_pca(X, n_features=784):
     """Reduce the number of features with PCA."""
     if n_features == X.shape[1]:
@@ -33,11 +21,8 @@ def reduce_dimensions_pca(X, n_features=784):
     return pca.fit_transform(X)
 
 
-def load_dataset(n_samples, scale=False):
-    """Load the first n_samples images and their matching labels.
-
-    scale=True divides the pixels by 255 so they lie in [0, 1].
-    """
+def load_dataset(n_samples):
+    """Load the first n_samples images, with pixels scaled to [0, 1], and their labels."""
     with h5py.File(DATA_DIR / "MNIST8M_data.h5", "r") as file:
         data = file["MNIST8M"]
 
@@ -47,9 +32,7 @@ def load_dataset(n_samples, scale=False):
         X = data[:, :n_samples].T
 
     X = X.astype(np.float32)
-
-    if scale:
-        X /= 255.0
+    X /= 255.0
 
     y = np.loadtxt(
         DATA_DIR / "labels.txt",
