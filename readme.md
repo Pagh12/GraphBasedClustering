@@ -49,7 +49,7 @@ python -m src.plot rnn                                  # from results/rnn_bench
 python -m src.plot rnn results/large_benchmark.csv
 python -m src.plot knn                                  # from results/knn_benchmark.csv
 python -m src.plot knn results/knn_large_benchmark.csv
-python -m src.plot report                               # the two report figures (needs all four CSVs)
+python -m src.plot report                               # the four report figures (needs all four CSVs)
 ```
 
 The plots are saved as PNG files in `results/`.

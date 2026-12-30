@@ -172,61 +172,84 @@ def size_ticks(ax, sizes):
 
 
 def style_axis(ax, title, xlabel, ylabel):
-    ax.set_title(title, fontsize=9)
-    ax.set_xlabel(xlabel, fontsize=8)
-    ax.set_ylabel(ylabel, fontsize=8)
-    ax.tick_params(labelsize=7)
+    if title:
+        ax.set_title(title, fontsize=8)
+    ax.set_xlabel(xlabel, fontsize=7)
+    ax.set_ylabel(ylabel, fontsize=7)
+    ax.tick_params(labelsize=6)
     ax.grid(alpha=0.25)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
 
 
+def column_figure():
+    """One figure sized for a single column of the two-column ACM layout."""
+    return plt.subplots(figsize=(3.3, 2.2), constrained_layout=True)
+
+
 def plot_report(metric="euclidean"):
-    """Two compact figures for the report, from the large and small benchmark CSVs."""
+    """Four single-column figures for the report, from the four benchmark CSVs."""
     large = read_rows("large_benchmark.csv", metric=metric, algorithm="louvain") + \
         read_rows("knn_large_benchmark.csv", metric=metric, algorithm="louvain")
-
-    fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.4), constrained_layout=True)
-    for method, (color, line) in GRAPH_STYLE.items():
-        rows = [r for r in large if r["graph_method"] == method]
-        axes[0].plot(*series(rows, "samples", "graph_time"), line, color=color, marker="o", ms=4, lw=1.5,
-                     label=NAMES[method])
-        axes[1].plot(*series(rows, "samples", "ami"), line, color=color, marker="o", ms=4, lw=1.5)
-    for ax in axes:
-        size_ticks(ax, [50_000, 250_000, 1_000_000, 8_100_000])
-    axes[0].set_yscale("log")
-    style_axis(axes[0], "Graph construction", "images (n)", "time (s)")
-    style_axis(axes[1], "Quality with Louvain", "images (n)", "AMI")
-    fig.legend(loc="outside right center", fontsize=7, frameon=False)
-    fig.savefig(RESULTS_DIR / f"report_scalability_{metric}.png", dpi=300)
-    plt.close(fig)
-
     lsh = read_rows("rnn_benchmark.csv", experiment="lsh_and_or", algorithm="louvain") + \
         read_rows("knn_benchmark.csv", experiment="lsh_knn_and_or", algorithm="louvain")
     small = [r for r in read_rows("rnn_benchmark.csv", experiment="sample_scalability", metric=metric) +
              read_rows("knn_benchmark.csv", experiment="knn_sample_scalability", metric=metric)
              if r["graph_method"] in ("rnn", "knn")]
+    large_sizes = [50_000, 250_000, 1_000_000, 8_100_000]
 
-    fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.4), constrained_layout=True)
+    # Graph construction time against n
+    fig, ax = column_figure()
+    for method, (color, line) in GRAPH_STYLE.items():
+        rows = [r for r in large if r["graph_method"] == method]
+        ax.plot(*series(rows, "samples", "graph_time"), line, color=color, marker="o", ms=3, lw=1.2,
+                label=NAMES[method])
+    size_ticks(ax, large_sizes)
+    ax.set_yscale("log")
+    style_axis(ax, "", "images (n)", "graph construction time (s)")
+    ax.legend(fontsize=6, frameon=False, loc="upper left")
+    fig.savefig(RESULTS_DIR / "report_graph_time.png", dpi=300)
+    plt.close(fig)
+
+    # AMI against n
+    fig, ax = column_figure()
+    for method, (color, line) in GRAPH_STYLE.items():
+        rows = [r for r in large if r["graph_method"] == method]
+        ax.plot(*series(rows, "samples", "ami"), line, color=color, marker="o", ms=3, lw=1.2,
+                label=NAMES[method])
+    size_ticks(ax, large_sizes)
+    ax.set_ylim(0, 1)
+    style_axis(ax, "", "images (n)", "AMI (Louvain)")
+    ax.legend(fontsize=6, frameon=False, loc="center right", ncol=2)
+    fig.savefig(RESULTS_DIR / "report_ami.png", dpi=300)
+    plt.close(fig)
+
+    # AMI against edge recall for every LSH graph
+    fig, ax = column_figure()
     for method in ("lsh_rnn", "lsh_knn"):
         for m, marker in (("euclidean", "o"), ("cosine", "^")):
             rows = [r for r in lsh if r["graph_method"] == method and r["metric"] == m]
-            axes[0].scatter([number(r["edge_recall"]) for r in rows], [number(r["ami"]) for r in rows],
-                            color=GRAPH_STYLE[method][0], marker=marker, s=18,
-                            label=f"{NAMES[method]}, {m}")
+            ax.scatter([number(r["edge_recall"]) for r in rows], [number(r["ami"]) for r in rows],
+                       color=GRAPH_STYLE[method][0], marker=marker, s=12,
+                       label=f"{NAMES[method]}, {m}")
+    style_axis(ax, "", "edge recall", "AMI (Louvain)")
+    ax.legend(fontsize=6, frameon=False, loc="lower right")
+    fig.savefig(RESULTS_DIR / "report_lsh_recall.png", dpi=300)
+    plt.close(fig)
+
+    # Clustering time against n
+    fig, ax = column_figure()
     for method in ("rnn", "knn"):
         color = GRAPH_STYLE[method][0]
         for algorithm, line in (("louvain", "-"), ("spectral_lcc", ":")):
             rows = [r for r in small if r["graph_method"] == method and r["algorithm"] == algorithm]
-            axes[1].plot(*series(rows, "samples", "clustering_time"), line, color=color, marker="o", ms=4, lw=1.5,
-                         label=f"{NAMES[method]}, {NAMES[algorithm]}")
-    size_ticks(axes[1], [5_000, 10_000, 25_000, 50_000])
-    axes[1].set_yscale("log")
-    style_axis(axes[0], "LSH recall and quality (n = 10,000)", "edge recall", "AMI (Louvain)")
-    style_axis(axes[1], f"Clustering time ({metric})", "images (n)", "time (s)")
-    axes[0].legend(fontsize=6, frameon=False, loc="lower right")
-    axes[1].legend(fontsize=6, frameon=False, loc="upper left")
-    fig.savefig(RESULTS_DIR / "report_lsh_and_clustering.png", dpi=300)
+            ax.plot(*series(rows, "samples", "clustering_time"), line, color=color, marker="o", ms=3, lw=1.2,
+                    label=f"{NAMES[method]}, {NAMES[algorithm]}")
+    size_ticks(ax, [5_000, 10_000, 25_000, 50_000])
+    ax.set_yscale("log")
+    style_axis(ax, "", "images (n)", "clustering time (s)")
+    ax.legend(fontsize=6, frameon=False, loc="upper left")
+    fig.savefig(RESULTS_DIR / "report_clustering_time.png", dpi=300)
     plt.close(fig)
 
     print(f"Report figures saved in: {RESULTS_DIR}")
