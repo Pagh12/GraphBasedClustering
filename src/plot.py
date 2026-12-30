@@ -207,7 +207,7 @@ def plot_report(metric="euclidean"):
     size_ticks(ax, large_sizes)
     ax.set_yscale("log")
     style_axis(ax, "", "images (n)", "graph construction time (s)")
-    ax.legend(fontsize=6, frameon=False, loc="upper left")
+    ax.legend(fontsize=6, frameon=False, loc="lower right")
     fig.savefig(RESULTS_DIR / "report_graph_time.png", dpi=300)
     plt.close(fig)
 
